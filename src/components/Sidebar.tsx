@@ -1,10 +1,11 @@
-import { Film, Layers, Settings, Sparkles } from "lucide-react";
+import { Contact, Film, Layers, Settings, Sparkles } from "lucide-react";
 import type { SystemInfo } from "../lib/api";
 
-export type Screen = "create" | "jobs" | "library" | "settings";
+export type Screen = "create" | "characters" | "jobs" | "library" | "settings";
 
 const NAV: { id: Screen; label: string; icon: typeof Sparkles }[] = [
   { id: "create", label: "Create", icon: Sparkles },
+  { id: "characters", label: "Characters", icon: Contact },
   { id: "jobs", label: "Jobs", icon: Layers },
   { id: "library", label: "Library", icon: Film },
 ];

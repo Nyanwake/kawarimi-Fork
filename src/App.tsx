@@ -1,3 +1,4 @@
+import { Profiles } from "./screens/Profiles";
 import { useEffect, useState } from "react";
 import { Sidebar, type Screen } from "./components/Sidebar";
 import { Create } from "./screens/Create";
@@ -8,6 +9,7 @@ import { api, type SystemInfo } from "./lib/api";
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>("create");
+  const [dirty, setDirty] = useState(false);
   const [system, setSystem] = useState<SystemInfo | null>(null);
 
   const refresh = () => api.systemInfo().then(setSystem).catch(() => setSystem(null));
@@ -17,9 +19,10 @@ export default function App() {
 
   return (
     <div className="flex h-full">
-      <Sidebar screen={screen} onSelect={setScreen} system={system} />
+      <Sidebar screen={screen} onSelect={(next) => { if (next !== screen && (!dirty || confirm("Discard unsaved character changes?"))) { setDirty(false); setScreen(next); } }} system={system} />
       <main className="min-w-0 flex-1 px-7 pt-8 pb-7">
         {screen === "create" && <Create onOpenLibrary={() => setScreen("library")} />}
+        {screen === "characters" && <Profiles onDirty={setDirty} />}
         {screen === "jobs" && <Jobs system={system} onCreate={() => setScreen("create")} />}
         {screen === "library" && <Library onCreate={() => setScreen("create")} />}
         {screen === "settings" && <Settings system={system} onChanged={refresh} />}

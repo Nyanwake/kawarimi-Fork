@@ -550,7 +550,11 @@ impl<B: Backend> Runner<'_, B> {
                 } else {
                     inputs
                 };
-                let graph = render::graph(&inputs, model)?;
+                let mut graph = render::graph(&inputs, model)?;
+                if prep.join("profile-vision.png").is_file() {
+                    graph["31"] = serde_json::json!({"class_type":"LoadImage", "inputs":{"image":name("vision.png")}});
+                    graph["10"]["inputs"]["image"] = serde_json::json!(["31",0]);
+                }
                 job.frames = Some(inputs.frames);
                 self.save(job)?;
                 atomically(&graph_file, |part| Ok(std::fs::write(part, serde_json::to_vec(&graph)?)?))?;
@@ -559,6 +563,9 @@ impl<B: Backend> Runner<'_, B> {
         };
         self.check_ram(job, comfy)?;
         let mut files = vec![(prep.join("normalized.mp4"), source), (prep.join("mask.mp4"), mask), (reference, character)];
+        if graph["31"]["inputs"]["image"] == name("vision.png") {
+            files.push((prep.join("profile-vision.png"), name("vision.png")));
+        }
         let anchor = dir.join("anchor.png");
         if graph.to_string().contains(&name("anchor.png")) {
             files.push((anchor, name("anchor.png")));
@@ -1018,6 +1025,31 @@ mod tests {
         assert_eq!(world.whole_videos(&job.prefix()), 1, "{job:?}");
         let parts = std::fs::read_dir(s.jobs.dir(&job.id)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".part"));
         assert_eq!(parts.count(), 0);
+    }
+
+    #[test]
+    fn q4_uses_separate_vision_without_changing_body_or_motion() {
+        let mut s = setup(false);
+        s.job.spec.settings.model = Some("wan-animate-q4km".into());
+        s.job.spec.settings.prompt = "Blue hair. Walking.".into();
+        s.job.spec.settings.anchor = true;
+        s.job.spec.settings.quality = Quality::Final;
+        s.jobs.save(&s.job).unwrap();
+        let prep = s.jobs.prep_dir(&s.job);
+        for file in ["custom-anchor.png","profile-vision.png"] {
+            image::RgbImage::new(160,90).save(prep.join(file)).unwrap();
+        }
+        assert!(run(&s));
+        assert!(matches!(ended(&s).end,Some(End::Done{..})));
+        let graph: Value = serde_json::from_slice(&std::fs::read(s.jobs.dir(&s.job.id).join("graph.json")).unwrap()).unwrap();
+        assert_eq!(graph["10"]["inputs"]["image"][0],"31");
+        assert_eq!(graph["5"]["inputs"]["text"],"Blue hair. Walking.");
+        for window in ["101","201"] {
+            assert_eq!(graph[window]["inputs"]["reference_image"][0],"9");
+            assert_eq!(graph[window]["inputs"]["clip_vision_output"][0],"10");
+        }
+        assert_eq!(graph["101"]["inputs"]["continue_motion"][0],"30");
+        assert_eq!(graph["201"]["inputs"]["continue_motion"][0],"106");
     }
 
     #[test]

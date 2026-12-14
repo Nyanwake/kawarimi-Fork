@@ -15,6 +15,7 @@ pub mod job;
 pub mod locks;
 pub mod nvidia;
 pub mod progress;
+pub mod profiles;
 pub mod prompt;
 pub mod ram;
 pub mod render;

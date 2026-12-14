@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use kawarimi_assets::{Status, Store, manifest};
 use kawarimi_comfy::job::{End, Job, Source, Spec};
-use kawarimi_comfy::ram;
+use kawarimi_comfy::{profiles, ram};
 use kawarimi_comfy::render::{Clip as RenderClip, Estimate, Settings};
 use kawarimi_comfy::wan::{self, Quality};
 use kawarimi_prep::fix::Fix;
@@ -56,6 +56,8 @@ pub struct Clip {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Character {
+    #[serde(default)]
+    pub profile: Option<profiles::Applied>,
     /// The image as picked, copied into `characters/`.
     pub image: PathBuf,
     /// On grey, once cut out.
@@ -101,13 +103,14 @@ pub struct Clips {
     app: AppHandle,
     /// Preps on their way, with their cancel flags.
     running: Mutex<HashMap<String, (Running, Arc<AtomicBool>)>>,
+    cards: Mutex<()>,
     /// Clip files are read and written under this.
     files: Mutex<()>,
 }
 
 impl Clips {
     pub fn new(root: PathBuf, store: Store, gpu: Gpu, renders: Arc<Renders>, app: AppHandle) -> Arc<Self> {
-        let clips = Arc::new(Self { root, store, gpu, renders, app, running: Default::default(), files: Default::default() });
+        let clips = Arc::new(Self { root, store, gpu, renders, app, cards: Default::default(), running: Default::default(), files: Default::default() });
         let _ = std::fs::create_dir_all(&clips.root);
         let _ = clips.app.asset_protocol_scope().allow_directory(&clips.root, true);
         for clip in clips.all() {
@@ -353,7 +356,7 @@ impl Clips {
         let copy = dir.join(format!("{stem}.{person}-{stamp}.png"));
         rgb.save(&copy)?;
         self.update(id, |clip| {
-            clip.characters.insert(person, Character { image: copy.clone(), cutout: None, use_cutout: false, prompt: None });
+            clip.characters.insert(person, Character { profile: None, image: copy.clone(), cutout: None, use_cutout: false, prompt: None });
             Ok(())
         })?;
         let cutout = self.cut(&copy, &rgb)?;
@@ -390,7 +393,11 @@ impl Clips {
         // The copy's name is "<original stem>.<person>-<stamp>.png".
         let original = image.file_name().map(|n| n.to_string_lossy().split('.').next().unwrap_or_default().to_owned());
         let named = PathBuf::from(format!("{}.png", original.unwrap_or_default()));
-        Ok(kawarimi_comfy::prompt::Scene::read(&manifest, person as u64, &named)?.prompt())
+        let mut scene = kawarimi_comfy::prompt::Scene::read(&manifest, person as u64, &named)?;
+        if let Some(profile) = view.clip.characters.get(&person).and_then(|c| c.profile.as_ref()) {
+            scene.character = Some(profile.name.clone());
+        }
+        Ok(scene.prompt())
     }
 
     fn settings(&self, id: &str, person: usize, quality: Quality, anchor: bool) -> Result<Settings> {
@@ -398,6 +405,10 @@ impl Clips {
         let prompt = match clip.characters.get(&person).and_then(|c| c.prompt.clone()) {
             Some(p) => p,
             None => self.template(id, person)?,
+        };
+        let prompt = match clip.characters.get(&person).and_then(|c| c.profile.as_ref()) {
+            Some(p) => p.prompt(prompt),
+            _ => prompt,
         };
         let seed = clip.created % 1_000_000;
         Ok(Settings { quality, seed, prompt, model: None, frames: None, steps: None, short_side: None, window: None, anchor })
@@ -448,6 +459,9 @@ impl Clips {
             })
             .expect("a free name")?;
         let made = (|| -> Result<()> {
+            if let Some(path) = character.profile.as_ref().and_then(|p| p.vision.as_ref()) {
+                std::fs::copy(path, folder.join("profile-vision.png")).context("Reapply the character profile to restore its reference")?;
+            }
             if let Some(path) = anchor {
                 let clip = RenderClip::read(&prep)?;
                 let frame = kawarimi_comfy::anchor::custom_frame(&path, &clip)?;
@@ -714,6 +728,57 @@ pub fn clip_fix(clips: Shared<'_>, id: String, fix: Fix, person: Option<usize>) 
         targets.push(p);
     }
     text(clips.prepare(&id, Some(targets), Some(fix)))
+}
+
+#[tauri::command]
+pub async fn profiles_list(clips: Shared<'_>) -> Result<Vec<profiles::Card>, String> {
+    let clips = clips.inner().clone();
+    blocking(move || {
+        let _lock = clips.cards.lock().unwrap();
+        profiles::list(&clips.root.join("profiles"))
+    }).await
+}
+
+#[tauri::command]
+pub async fn profile_save(clips: Shared<'_>, card: profiles::Card) -> Result<profiles::Card, String> {
+    let clips = clips.inner().clone();
+    blocking(move || {
+        let _lock = clips.cards.lock().unwrap();
+        profiles::save(&clips.root.join("profiles"), card)
+    }).await
+}
+
+#[tauri::command]
+pub async fn profile_remove(clips: Shared<'_>, id: String) -> Result<(), String> {
+    let clips = clips.inner().clone();
+    blocking(move || {
+        let _lock = clips.cards.lock().unwrap();
+        let root = clips.root.join("profiles");
+        profiles::read(&root, &id)?;
+        trash::delete(profiles::directory(&root, &id)?)?;
+        Ok(())
+    }).await
+}
+
+#[tauri::command]
+pub async fn profile_apply(clips: Shared<'_>, id: String, person: usize, profile: String, view: String, mode: profiles::Mode) -> Result<ClipView, String> {
+    let clips = clips.inner().clone();
+    blocking(move || {
+        let clip = clips.load(&id)?;
+        anyhow::ensure!(clip.targets.contains(&person), "Select a tracked person");
+        let (image, applied) = {
+            let _lock = clips.cards.lock().unwrap();
+            let card = profiles::read(&clips.root.join("profiles"), &profile)?;
+            profiles::snapshot(card, &clips.dir(&id).join("characters"), view, mode)?
+        };
+        clips.update(&id, |clip| {
+            let prompt = clip.characters.get(&person).and_then(|c| c.prompt.clone());
+            clip.characters.insert(person, Character {
+                image, profile: Some(applied), prompt, cutout: None, use_cutout: false,
+            });
+            Ok(())
+        })
+    }).await
 }
 
 #[tauri::command]

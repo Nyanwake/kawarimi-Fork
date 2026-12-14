@@ -30,6 +30,7 @@ export function PromptStep({ clip, person }: { clip: ClipView; person: number | 
 
   return (
     <div className="flex flex-col gap-2">
+      {character.profile?.description && <div className="rounded-field bg-well p-2.5 text-note text-muted break-words"><b>Appearance · included before prompt</b><div>{character.profile.description}</div></div>}
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}

@@ -211,7 +211,7 @@ export type Manifest = {
   targets: number[];
 };
 
-export type Character = { image: string; cutout: string | null; useCutout: boolean; prompt: string | null };
+export type Character = { profile?: AppliedProfile | null; image: string; cutout: string | null; useCutout: boolean; prompt: string | null };
 
 export type RenderJob = {
   id: string;
@@ -305,3 +305,22 @@ export function timecode(seconds: number): string {
   const s = seconds - m * 60;
   return `${m}:${s.toFixed(1).padStart(4, "0")}`;
 }
+
+export const slots = {
+  front: "Front",
+  face: "Face",
+  threeQuarter: "¾ view",
+  side: "Profile",
+  back: "Back",
+};
+export type Slot = keyof typeof slots;
+export type VisionMode = "single" | "face" | "sheet";
+export type Profile = { id: string; name: string; description: string; images: Partial<Record<Slot, string>> };
+export type AppliedProfile = Omit<Profile, "images"> & { view: Slot; mode: VisionMode; vision: string | null };
+export const profiles = {
+  list: () => invoke<Profile[]>("profiles_list"),
+  save: (card: Profile) => invoke<Profile>("profile_save", { card }),
+  remove: (id: string) => invoke<void>("profile_remove", { id }),
+  apply: (id: string, person: number, profile: string, view: Slot, mode: VisionMode) =>
+    invoke<ClipView>("profile_apply", { id, person, profile, view, mode }),
+};

@@ -101,10 +101,10 @@ index 5ed05af..83f1840 100644
  
 diff --git a/LOCAL-RU.md b/LOCAL-RU.md
 new file mode 100644
-index 0000000..6b0b222
+index 0000000..8efb1ac
 --- /dev/null
 +++ b/LOCAL-RU.md
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,43 @@
 +# Kawarimi Local · Windows x64
 +
 +Локальный форк [Kawarimi v0.2.1](https://github.com/jutsuhq/kawarimi-local-character-swap/tree/v0.2.1), коммит 39e3a23ec17fcd02d0d4ac1ff5f0da2efbc6682a. В архиве исходники и сценарии сборки. Готового EXE нет. README и docs описывают оригинал, изменения форка описаны здесь.
@@ -132,9 +132,22 @@ index 0000000..6b0b222
 +4. На 3070 выбери установленную Q4_K_M. Проверь предупреждение и запусти Draft. Проверь совпадение первого кадра и продолжение движения, затем Final. В graph.json задания узел 1 задаёт веса, 30 загружает кадр, 101 принимает continue_motion, 106 соединяет кадры через ImageBatch. При Disabled узел 30 отсутствует.
 +5. Нехватка VRAM сама по себе не блокирует запуск. Сохранены штатный offload и проверка RAM с файлом подкачки. Принудительный FP8 требует установленных весов и может завершиться OOM на обеих картах. Qwen-Image-Edit больше не вызывается. Установленные файлы Qwen остаются в хранилище.
 +
-+## Что проверено
++## Карточки персонажей
 +
-+Linux, pnpm build, 58 прошедших тестов kawarimi-comfy и один пропущенный тест живого сервера. Проверены три формата и отказ на неверных пропорциях, Draft Q4 и Final FP8 на имитации ComfyUI с 8 ГБ. В Chromium с имитацией Tauri проверены превью, предупреждения, сброс Auto и Disabled, команды рендера и экспорта. cargo check для x86_64-pc-windows-msvc прошёл для приложения и тестов workspace с ORT_SKIP_DOWNLOAD=1 без линковки. Обычная загрузка ONNX Runtime вернула HTTP 403 в облачной среде. Windows-скрипты, реальный экспорт FFmpeg, запуск EXE и рендер на GPU здесь не проверялись.
++В Characters нажми New character. Заполни имя и Front в полный рост. Face — крупный портрет, остальные слоты — полный рост в ¾, профиль и со спины. Подготовь один костюм, ровный свет и нейтральный или прозрачный фон. При импорте приложение учитывает ориентацию, сводит прозрачность на серый фон и ограничивает длинную сторону копии до 2048 пикселей. Автоматическая вырезка фона для карточек не используется. Старый импорт одного изображения с вырезкой остаётся доступен.
++
++В Appearance укажи короткие постоянные признаки на английском. Пример — Silver bob, amber eyes, navy jacket, long striped tail. Сохрани карточку. В Create после подготовки клипа на шаге Characters выбери карточку, основной ракурс и режим. Нажми Apply to Person. Описание добавляется перед шаблоном или вручную отредактированным промптом. Действие, движение хвоста или одежды и камеру задай отдельно на шаге Prompt. Текст даёт подсказку модели, физика не симулируется. При смене карточки проверь старый текст сцены.
++
++- Single подаёт выбранный ракурс тела в VAE и CLIP Vision.
++- Face подаёт выбранный ракурс тела в VAE и отдельный портрет в CLIP Vision.
++- Sheet подаёт выбранный ракурс тела в VAE и автоматически собранный лист всех заполненных слотов в CLIP Vision. На мелких деталях возможны потери.
++- Face и Sheet экспериментальные. Автоматической смены ракурса внутри видео нет. Сравни три Draft на одном клипе с Q4_K_M, одним и тем же кадром Anchor, промптом и основным ракурсом. Seed привязан к клипу. Следи за лицом после поворота, асимметричными деталями и цветами одежды.
++
++Run-Local.cmd сохраняет карточки в local-data\clips\profiles. Клип содержит собственные копии применённых входов. После изменения карточки нажми Apply повторно. Удаление карточки через корзину не удаляет уже применённые копии. Для обновления распакуй ZIP в отдельную папку, закрой приложение и замени только release, Run-Local.cmd и LOCAL-RU.md в каталоге форка. Сохрани local-data.
++
++## Проверка
++
++Проверки графа с имитацией ComfyUI подтверждают раздельные входы Q4, сохранение Anchor и передачу рефов в следующие окна. Для оценки визуального качества нужны реальные рендеры на GPU.
 diff --git a/Run-Local.cmd b/Run-Local.cmd
 new file mode 100644
 index 0000000..89b55f5
@@ -382,7 +395,7 @@ index f4320ab..f3aff8e 100644
                  source: Source::Prepared { folder: std::path::absolute(required("--prep", "folder")?)? },
                  character: required("--character", "png")?,
 diff --git a/crates/kawarimi-comfy/src/job.rs b/crates/kawarimi-comfy/src/job.rs
-index 07a7fba..6cb2113 100644
+index 07a7fba..f9a4794 100644
 --- a/crates/kawarimi-comfy/src/job.rs
 +++ b/crates/kawarimi-comfy/src/job.rs
 @@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
@@ -394,7 +407,7 @@ index 07a7fba..6cb2113 100644
  use crate::client::{Client, Output, PromptState};
  use crate::ram::{self, Guard, Stats, Verdict};
  use crate::render::{self, Clip, Settings, Uploads};
-@@ -538,11 +538,15 @@ impl<B: Backend> Runner<'_, B> {
+@@ -538,15 +538,23 @@ impl<B: Backend> Runner<'_, B> {
                  let image = image::open(&job.spec.character).with_context(|| format!("reading {}", job.spec.character.display()))?;
                  atomically(&reference, |part| Ok(wan::reference(&image, inputs.width, inputs.height).save(part)?))?;
                  let inputs = if job.spec.settings.anchor {
@@ -414,7 +427,26 @@ index 07a7fba..6cb2113 100644
                  } else {
                      inputs
                  };
-@@ -576,31 +580,6 @@ impl<B: Backend> Runner<'_, B> {
+-                let graph = render::graph(&inputs, model)?;
++                let mut graph = render::graph(&inputs, model)?;
++                if prep.join("profile-vision.png").is_file() {
++                    graph["31"] = serde_json::json!({"class_type":"LoadImage", "inputs":{"image":name("vision.png")}});
++                    graph["10"]["inputs"]["image"] = serde_json::json!(["31",0]);
++                }
+                 job.frames = Some(inputs.frames);
+                 self.save(job)?;
+                 atomically(&graph_file, |part| Ok(std::fs::write(part, serde_json::to_vec(&graph)?)?))?;
+@@ -555,6 +563,9 @@ impl<B: Backend> Runner<'_, B> {
+         };
+         self.check_ram(job, comfy)?;
+         let mut files = vec![(prep.join("normalized.mp4"), source), (prep.join("mask.mp4"), mask), (reference, character)];
++        if graph["31"]["inputs"]["image"] == name("vision.png") {
++            files.push((prep.join("profile-vision.png"), name("vision.png")));
++        }
+         let anchor = dir.join("anchor.png");
+         if graph.to_string().contains(&name("anchor.png")) {
+             files.push((anchor, name("anchor.png")));
+@@ -576,31 +587,6 @@ impl<B: Backend> Runner<'_, B> {
          self.to(job, Step::Queued)
      }
  
@@ -446,10 +478,35 @@ index 07a7fba..6cb2113 100644
      /// Refuses a render that RAM and page file together cannot hold; says so when it will page.
      fn check_ram(&self, job: &mut Job, comfy: &B::Comfy) -> Result<()> {
          let Some(guard) = comfy.guard() else { return Ok(()) };
-@@ -1041,6 +1020,29 @@ mod tests {
+@@ -1041,6 +1027,54 @@ mod tests {
          assert_eq!(parts.count(), 0);
      }
  
++    #[test]
++    fn q4_uses_separate_vision_without_changing_body_or_motion() {
++        let mut s = setup(false);
++        s.job.spec.settings.model = Some("wan-animate-q4km".into());
++        s.job.spec.settings.prompt = "Blue hair. Walking.".into();
++        s.job.spec.settings.anchor = true;
++        s.job.spec.settings.quality = Quality::Final;
++        s.jobs.save(&s.job).unwrap();
++        let prep = s.jobs.prep_dir(&s.job);
++        for file in ["custom-anchor.png","profile-vision.png"] {
++            image::RgbImage::new(160,90).save(prep.join(file)).unwrap();
++        }
++        assert!(run(&s));
++        assert!(matches!(ended(&s).end,Some(End::Done{..})));
++        let graph: Value = serde_json::from_slice(&std::fs::read(s.jobs.dir(&s.job.id).join("graph.json")).unwrap()).unwrap();
++        assert_eq!(graph["10"]["inputs"]["image"][0],"31");
++        assert_eq!(graph["5"]["inputs"]["text"],"Blue hair. Walking.");
++        for window in ["101","201"] {
++            assert_eq!(graph[window]["inputs"]["reference_image"][0],"9");
++            assert_eq!(graph[window]["inputs"]["clip_vision_output"][0],"10");
++        }
++        assert_eq!(graph["101"]["inputs"]["continue_motion"][0],"30");
++        assert_eq!(graph["201"]["inputs"]["continue_motion"][0],"106");
++    }
++
 +    #[test]
 +    fn custom_anchor_and_manual_weights_on_eight_gb() {
 +        for (quality, model) in [(Quality::Draft, "wan-animate-q4km"), (Quality::Final, "wan-animate-fp8")] {
@@ -476,6 +533,314 @@ index 07a7fba..6cb2113 100644
      #[test]
      fn an_id_that_is_not_a_job_reads_nothing_outside_the_folder() {
          let dir = tempfile::tempdir().unwrap();
+diff --git a/crates/kawarimi-comfy/src/lib.rs b/crates/kawarimi-comfy/src/lib.rs
+index 91a2205..1c201f5 100644
+--- a/crates/kawarimi-comfy/src/lib.rs
++++ b/crates/kawarimi-comfy/src/lib.rs
+@@ -15,6 +15,7 @@ pub mod job;
+ pub mod locks;
+ pub mod nvidia;
+ pub mod progress;
++pub mod profiles;
+ pub mod prompt;
+ pub mod ram;
+ pub mod render;
+diff --git a/crates/kawarimi-comfy/src/profiles.rs b/crates/kawarimi-comfy/src/profiles.rs
+new file mode 100644
+index 0000000..4294ed2
+--- /dev/null
++++ b/crates/kawarimi-comfy/src/profiles.rs
+@@ -0,0 +1,290 @@
++//! Local character cards. A clip receives its own copy of both visual inputs.
++use crate::{job::atomically, wan::reference};
++use anyhow::{Context, Result, ensure};
++use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage, imageops};
++use serde::{Deserialize, Serialize};
++use std::{
++    collections::BTreeMap,
++    fs,
++    path::{Path, PathBuf},
++    time::{SystemTime, UNIX_EPOCH},
++};
++
++const SLOTS: [&str; 5] = ["front", "face", "threeQuarter", "side", "back"];
++
++#[derive(Clone, Debug, Serialize, Deserialize)]
++pub struct Card {
++    pub id: String,
++    pub name: String,
++    pub description: String,
++    pub images: BTreeMap<String, PathBuf>,
++}
++
++#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
++#[serde(rename_all = "camelCase")]
++pub enum Mode {
++    Single,
++    Face,
++    Sheet,
++}
++
++#[derive(Clone, Debug, Serialize, Deserialize)]
++pub struct Applied {
++    pub id: String,
++    pub name: String,
++    pub description: String,
++    pub view: String,
++    pub mode: Mode,
++    pub vision: Option<PathBuf>,
++}
++
++impl Applied {
++    pub fn prompt(&self, scene: String) -> String {
++        if self.description.is_empty() {
++            scene
++        } else {
++            format!("Character appearance: {}\n{}", self.description, scene)
++        }
++    }
++}
++
++fn stamp() -> Result<String> {
++    Ok(SystemTime::now()
++        .duration_since(UNIX_EPOCH)?
++        .as_nanos()
++        .to_string())
++}
++
++pub fn directory(root: &Path, id: &str) -> Result<PathBuf> {
++    ensure!(
++        !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()),
++        "Invalid character ID"
++    );
++    Ok(root.join(id))
++}
++
++pub fn read(root: &Path, id: &str) -> Result<Card> {
++    let dir = directory(root, id)?;
++    let mut card: Card = serde_json::from_slice(&fs::read(dir.join("card.json"))?)?;
++    ensure!(card.id == id, "Incorrect character ID");
++    for path in card.images.values_mut() {
++        ensure!(
++            path.file_name().is_some_and(|s| Path::new(s) == path),
++            "Invalid local reference"
++        );
++        *path = dir.join(&*path);
++    }
++    Ok(card)
++}
++
++pub fn list(root: &Path) -> Result<Vec<Card>> {
++    fs::create_dir_all(root)?;
++    let mut cards = Vec::new();
++    for entry in fs::read_dir(root)? {
++        let entry = entry?;
++        if entry.path().join("card.json").is_file() {
++            cards.push(read(root, &entry.file_name().to_string_lossy())?);
++        }
++    }
++    cards.sort_by_cached_key(|c| c.name.to_lowercase());
++    Ok(cards)
++}
++
++fn normalize(source: &Path) -> Result<RgbImage> {
++    let mut decoder = ImageReader::open(source)?
++        .with_guessed_format()?
++        .into_decoder()?;
++    let (w, h) = decoder.dimensions();
++    ensure!(
++        w.min(h) >= 16 && u64::from(w) * u64::from(h) <= 64_000_000,
++        "Use images of at least 16×16 and up to 64 MP"
++    );
++    let orientation = decoder.orientation()?;
++    let mut image = DynamicImage::from_decoder(decoder)?;
++    image.apply_orientation(orientation);
++    if w.max(h) > 2048 {
++        image = image.resize(2048, 2048, imageops::FilterType::Lanczos3);
++    }
++    let mut base = image::RgbaImage::from_pixel(
++        image.width(),
++        image.height(),
++        image::Rgba([128, 128, 128, 255]),
++    );
++    imageops::overlay(&mut base, &image.into_rgba8(), 0, 0);
++    Ok(DynamicImage::ImageRgba8(base).into_rgb8())
++}
++
++pub fn save(root: &Path, mut card: Card) -> Result<Card> {
++    card.name = card.name.trim().to_owned();
++    card.description = card.description.trim().to_owned();
++    ensure!(
++        !card.name.is_empty() && card.name.chars().count() <= 80,
++        "Enter a name up to 80 characters"
++    );
++    ensure!(
++        card.description.chars().count() <= 600,
++        "Keep the appearance under 600 characters"
++    );
++    ensure!(
++        card.images.contains_key("front")
++            && card.images.keys().all(|k| SLOTS.contains(&k.as_str())),
++        "A front view is required"
++    );
++    let version = stamp()?;
++    let old = if card.id.is_empty() {
++        card.id = version.clone();
++        None
++    } else {
++        Some(read(root, &card.id)?)
++    };
++    let dir = directory(root, &card.id)?;
++    fs::create_dir_all(&dir)?;
++    let mut written = Vec::new();
++    let result = (|| -> Result<()> {
++        for (slot, path) in &mut card.images {
++            if old.as_ref().and_then(|c| c.images.get(slot)) == Some(&*path) && path.is_file() {
++                *path = path.file_name().unwrap().into();
++            } else {
++                let rgb = normalize(path).with_context(|| format!("Cannot read {slot}"))?;
++                *path = format!("{slot}-{version}.png").into();
++                let file = dir.join(&*path);
++                written.push(file.clone());
++                rgb.save(file)?;
++            }
++        }
++        atomically(&dir.join("card.json"), |part| {
++            Ok(fs::write(part, serde_json::to_vec_pretty(&card)?)?)
++        })
++    })();
++    if let Err(e) = result {
++        for file in written {
++            let _ = fs::remove_file(file);
++        }
++        return Err(e);
++    }
++    let saved = read(root, &card.id)?;
++    if let Some(old) = old {
++        for path in old
++            .images
++            .values()
++            .filter(|p| !saved.images.values().any(|v| v == *p))
++        {
++            if path.extension().is_some_and(|s| s == "png") {
++                let _ = fs::remove_file(path);
++            }
++        }
++    }
++    Ok(saved)
++}
++
++fn sheet(card: &Card) -> Result<RgbImage> {
++    let views: Vec<_> = SLOTS.iter().filter_map(|s| card.images.get(*s)).collect();
++    ensure!(views.len() >= 2, "Sheet needs at least two references");
++    let mut out = RgbImage::from_pixel(1024, 1024, Rgb([128; 3]));
++    let cols = if views.len() <= 4 { 2 } else { 3 };
++    let rows = views.len().div_ceil(cols);
++    let (w, h) = (1024 / cols, 1024 / rows);
++    for (i, path) in views.iter().enumerate() {
++        let cell = reference(&image::open(path)?, w as u32, h as u32);
++        let count = cols.min(views.len() - i / cols * cols);
++        let x = (1024 - count * w) / 2 + i % cols * w;
++        imageops::replace(&mut out, &cell, x as i64, (i / cols * h) as i64);
++    }
++    Ok(out)
++}
++
++pub fn snapshot(card: Card, dir: &Path, view: String, mode: Mode) -> Result<(PathBuf, Applied)> {
++    ensure!(view != "face", "Choose a full body view");
++    let body = card.images.get(&view).context("Missing body view")?;
++    let stamp = stamp()?;
++    fs::create_dir_all(dir)?;
++    let vision = dir.join(format!("{stamp}-vision.png"));
++    let vision = match mode {
++        Mode::Single => None,
++        Mode::Face => {
++            let face = card
++                .images
++                .get("face")
++                .context("Add a face reference first")?;
++            reference(&image::open(face)?, 768, 768).save(&vision)?;
++            Some(vision)
++        }
++        Mode::Sheet => {
++            sheet(&card)?.save(&vision)?;
++            Some(vision)
++        }
++    };
++    let image = dir.join(format!("{stamp}.png"));
++    fs::copy(body, &image)?;
++    Ok((
++        image,
++        Applied {
++            id: card.id,
++            name: card.name,
++            description: card.description,
++            mode,
++            view,
++            vision,
++        },
++    ))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn cards_copy_and_isolate_references() {
++        let tmp = tempfile::tempdir().unwrap();
++        let root = tmp.path().join("cards");
++        let clip = tmp.path().join("clip");
++        let mut images = BTreeMap::new();
++        for (i, slot) in SLOTS.iter().enumerate() {
++            let path = tmp.path().join(format!("{slot}.png"));
++            RgbImage::from_pixel(36, 64, Rgb([i as u8, 0, 0]))
++                .save(&path)
++                .unwrap();
++            images.insert(slot.to_string(), path);
++        }
++        let card = save(
++            &root,
++            Card {
++                id: String::new(),
++                name: "  Test ".into(),
++                description: "blue hair".into(),
++                images,
++            },
++        )
++        .unwrap();
++        assert_eq!(list(&root).unwrap()[0].name, "Test");
++        assert!(read(&root, "../").is_err());
++        let (body, applied) = snapshot(card.clone(), &clip, "back".into(), Mode::Face).unwrap();
++        assert_eq!(
++            applied.prompt("Walking.".into()),
++            "Character appearance: blue hair\nWalking."
++        );
++        assert_eq!(image::open(body).unwrap().to_rgb8().get_pixel(0, 0)[0], 4);
++        let (_, multi) = snapshot(card.clone(), &clip, "front".into(), Mode::Sheet).unwrap();
++        assert_eq!(
++            image::image_dimensions(multi.vision.unwrap()).unwrap(),
++            (1024, 1024)
++        );
++        let mut edit = card;
++        edit.images.remove("face");
++        let saved = save(&root, edit).unwrap();
++        assert!(snapshot(saved.clone(), &clip, "front".into(), Mode::Face).is_err());
++        assert!(
++            snapshot(saved, &clip, "front".into(), Mode::Single)
++                .unwrap()
++                .1
++                .vision
++                .is_none()
++        );
++        assert_eq!(
++            image::open(applied.vision.unwrap())
++                .unwrap()
++                .to_rgb8()
++                .get_pixel(384, 384)[0],
++            1
++        );
++    }
++}
 diff --git a/crates/kawarimi-comfy/src/render.rs b/crates/kawarimi-comfy/src/render.rs
 index 6885e56..0797038 100644
 --- a/crates/kawarimi-comfy/src/render.rs
@@ -600,10 +965,75 @@ index bec31e0..02c71dd 100644
 +OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 +SOFTWARE.
 diff --git a/src-tauri/src/clips.rs b/src-tauri/src/clips.rs
-index a7b67f1..a924776 100644
+index a7b67f1..f9098d7 100644
 --- a/src-tauri/src/clips.rs
 +++ b/src-tauri/src/clips.rs
-@@ -404,20 +404,20 @@ impl Clips {
+@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
+ use anyhow::{Context, Result, bail};
+ use kawarimi_assets::{Status, Store, manifest};
+ use kawarimi_comfy::job::{End, Job, Source, Spec};
+-use kawarimi_comfy::ram;
++use kawarimi_comfy::{profiles, ram};
+ use kawarimi_comfy::render::{Clip as RenderClip, Estimate, Settings};
+ use kawarimi_comfy::wan::{self, Quality};
+ use kawarimi_prep::fix::Fix;
+@@ -56,6 +56,8 @@ pub struct Clip {
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+ #[serde(rename_all = "camelCase")]
+ pub struct Character {
++    #[serde(default)]
++    pub profile: Option<profiles::Applied>,
+     /// The image as picked, copied into `characters/`.
+     pub image: PathBuf,
+     /// On grey, once cut out.
+@@ -101,13 +103,14 @@ pub struct Clips {
+     app: AppHandle,
+     /// Preps on their way, with their cancel flags.
+     running: Mutex<HashMap<String, (Running, Arc<AtomicBool>)>>,
++    cards: Mutex<()>,
+     /// Clip files are read and written under this.
+     files: Mutex<()>,
+ }
+ 
+ impl Clips {
+     pub fn new(root: PathBuf, store: Store, gpu: Gpu, renders: Arc<Renders>, app: AppHandle) -> Arc<Self> {
+-        let clips = Arc::new(Self { root, store, gpu, renders, app, running: Default::default(), files: Default::default() });
++        let clips = Arc::new(Self { root, store, gpu, renders, app, cards: Default::default(), running: Default::default(), files: Default::default() });
+         let _ = std::fs::create_dir_all(&clips.root);
+         let _ = clips.app.asset_protocol_scope().allow_directory(&clips.root, true);
+         for clip in clips.all() {
+@@ -353,7 +356,7 @@ impl Clips {
+         let copy = dir.join(format!("{stem}.{person}-{stamp}.png"));
+         rgb.save(&copy)?;
+         self.update(id, |clip| {
+-            clip.characters.insert(person, Character { image: copy.clone(), cutout: None, use_cutout: false, prompt: None });
++            clip.characters.insert(person, Character { profile: None, image: copy.clone(), cutout: None, use_cutout: false, prompt: None });
+             Ok(())
+         })?;
+         let cutout = self.cut(&copy, &rgb)?;
+@@ -390,7 +393,11 @@ impl Clips {
+         // The copy's name is "<original stem>.<person>-<stamp>.png".
+         let original = image.file_name().map(|n| n.to_string_lossy().split('.').next().unwrap_or_default().to_owned());
+         let named = PathBuf::from(format!("{}.png", original.unwrap_or_default()));
+-        Ok(kawarimi_comfy::prompt::Scene::read(&manifest, person as u64, &named)?.prompt())
++        let mut scene = kawarimi_comfy::prompt::Scene::read(&manifest, person as u64, &named)?;
++        if let Some(profile) = view.clip.characters.get(&person).and_then(|c| c.profile.as_ref()) {
++            scene.character = Some(profile.name.clone());
++        }
++        Ok(scene.prompt())
+     }
+ 
+     fn settings(&self, id: &str, person: usize, quality: Quality, anchor: bool) -> Result<Settings> {
+@@ -399,25 +406,29 @@ impl Clips {
+             Some(p) => p,
+             None => self.template(id, person)?,
+         };
++        let prompt = match clip.characters.get(&person).and_then(|c| c.profile.as_ref()) {
++            Some(p) => p.prompt(prompt),
++            _ => prompt,
++        };
+         let seed = clip.created % 1_000_000;
+         Ok(Settings { quality, seed, prompt, model: None, frames: None, steps: None, short_side: None, window: None, anchor })
      }
  
      /// `held`: what the app's ComfyUI holds now; none when renders go to the person's own ComfyUI elsewhere.
@@ -628,7 +1058,7 @@ index a7b67f1..a924776 100644
          let view = self.get(id)?;
          anyhow::ensure!(view.running.is_none(), "wait for the prep to finish");
          let prep = view.prep_dir.clone().context("prep the clip first")?;
-@@ -435,6 +435,9 @@ impl Clips {
+@@ -435,6 +446,9 @@ impl Clips {
              .flatten()
              .filter_map(|t| t.as_u64().map(|t| t as usize))
              .collect();
@@ -638,10 +1068,13 @@ index a7b67f1..a924776 100644
          let renders = self.dir(id).join("renders");
          std::fs::create_dir_all(&renders)?;
          let folder = (1..)
-@@ -445,6 +448,11 @@ impl Clips {
+@@ -445,6 +459,14 @@ impl Clips {
              })
              .expect("a free name")?;
          let made = (|| -> Result<()> {
++            if let Some(path) = character.profile.as_ref().and_then(|p| p.vision.as_ref()) {
++                std::fs::copy(path, folder.join("profile-vision.png")).context("Reapply the character profile to restore its reference")?;
++            }
 +            if let Some(path) = anchor {
 +                let clip = RenderClip::read(&prep)?;
 +                let frame = kawarimi_comfy::anchor::custom_frame(&path, &clip)?;
@@ -650,7 +1083,7 @@ index a7b67f1..a924776 100644
              link_or_copy(&prep.join("normalized.mp4"), &folder.join("normalized.mp4"))?;
              std::fs::copy(prep.join("manifest.json"), folder.join("manifest.json"))?;
              kawarimi_prep::mask_of(&self.ffmpeg()?, &prep, &tracklets, &folder.join("mask.mp4"))
-@@ -453,7 +461,7 @@ impl Clips {
+@@ -453,7 +475,7 @@ impl Clips {
              let _ = std::fs::remove_dir_all(&folder);
              return Err(e);
          }
@@ -659,7 +1092,7 @@ index a7b67f1..a924776 100644
          let job = self.renders.create(spec)?;
          self.update(id, |clip| {
              clip.renders.push(RenderRef { job: job.id.clone(), person });
-@@ -468,6 +476,7 @@ pub struct RenderEstimate {
+@@ -468,6 +490,7 @@ pub struct RenderEstimate {
      #[serde(flatten)]
      estimate: Estimate,
      ram: Option<ram::Fit>,
@@ -667,7 +1100,65 @@ index a7b67f1..a924776 100644
  }
  
  /// The first GPU's memory in bytes; 0 without one.
-@@ -757,16 +766,24 @@ pub fn clip_estimate(
+@@ -707,6 +730,57 @@ pub fn clip_fix(clips: Shared<'_>, id: String, fix: Fix, person: Option<usize>)
+     text(clips.prepare(&id, Some(targets), Some(fix)))
+ }
+ 
++#[tauri::command]
++pub async fn profiles_list(clips: Shared<'_>) -> Result<Vec<profiles::Card>, String> {
++    let clips = clips.inner().clone();
++    blocking(move || {
++        let _lock = clips.cards.lock().unwrap();
++        profiles::list(&clips.root.join("profiles"))
++    }).await
++}
++
++#[tauri::command]
++pub async fn profile_save(clips: Shared<'_>, card: profiles::Card) -> Result<profiles::Card, String> {
++    let clips = clips.inner().clone();
++    blocking(move || {
++        let _lock = clips.cards.lock().unwrap();
++        profiles::save(&clips.root.join("profiles"), card)
++    }).await
++}
++
++#[tauri::command]
++pub async fn profile_remove(clips: Shared<'_>, id: String) -> Result<(), String> {
++    let clips = clips.inner().clone();
++    blocking(move || {
++        let _lock = clips.cards.lock().unwrap();
++        let root = clips.root.join("profiles");
++        profiles::read(&root, &id)?;
++        trash::delete(profiles::directory(&root, &id)?)?;
++        Ok(())
++    }).await
++}
++
++#[tauri::command]
++pub async fn profile_apply(clips: Shared<'_>, id: String, person: usize, profile: String, view: String, mode: profiles::Mode) -> Result<ClipView, String> {
++    let clips = clips.inner().clone();
++    blocking(move || {
++        let clip = clips.load(&id)?;
++        anyhow::ensure!(clip.targets.contains(&person), "Select a tracked person");
++        let (image, applied) = {
++            let _lock = clips.cards.lock().unwrap();
++            let card = profiles::read(&clips.root.join("profiles"), &profile)?;
++            profiles::snapshot(card, &clips.dir(&id).join("characters"), view, mode)?
++        };
++        clips.update(&id, |clip| {
++            let prompt = clip.characters.get(&person).and_then(|c| c.prompt.clone());
++            clip.characters.insert(person, Character {
++                image, profile: Some(applied), prompt, cutout: None, use_cutout: false,
++            });
++            Ok(())
++        })
++    }).await
++}
++
+ #[tauri::command]
+ pub async fn clip_set_character(clips: Shared<'_>, id: String, person: usize, image: PathBuf) -> Result<ClipView, String> {
+     let clips = clips.inner().clone();
+@@ -757,16 +831,24 @@ pub fn clip_estimate(
      state: State<'_, crate::AppState>,
      id: String,
      quality: Quality,
@@ -696,7 +1187,7 @@ index a7b67f1..a924776 100644
  }
  
  #[tauri::command]
-@@ -775,6 +792,24 @@ pub fn render_progress(progress: State<'_, Arc<Progress>>, clips: Shared<'_>, jo
+@@ -775,6 +857,24 @@ pub fn render_progress(progress: State<'_, Arc<Progress>>, clips: Shared<'_>, jo
      progress.of(&job)
  }
  
@@ -722,7 +1213,7 @@ index a7b67f1..a924776 100644
  mod tests {
      use super::*;
 diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
-index 1e94be0..bed9b45 100644
+index 1e94be0..81d1905 100644
 --- a/src-tauri/src/lib.rs
 +++ b/src-tauri/src/lib.rs
 @@ -368,8 +368,11 @@ pub fn run() {
@@ -754,7 +1245,16 @@ index 1e94be0..bed9b45 100644
              let observer = progress.clone();
              let renders = Renders::start(
                  Jobs::new(&jobs_dir),
-@@ -476,6 +479,7 @@ pub fn run() {
+@@ -471,11 +474,16 @@ pub fn run() {
+             clips::clip_prepare,
+             clips::clip_cancel,
+             clips::clip_fix,
++            clips::profiles_list,
++            clips::profile_save,
++            clips::profile_remove,
++            clips::profile_apply,
+             clips::clip_set_character,
+             clips::clip_change_character,
              clips::clip_template,
              clips::clip_estimate,
              clips::clip_render,
@@ -799,10 +1299,66 @@ index 7b46b66..184ab0f 100644
          "width": 1360,
          "height": 880,
          "minWidth": 1080,
+diff --git a/src/App.tsx b/src/App.tsx
+index 76f93a7..31b7336 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,3 +1,4 @@
++import { Profiles } from "./screens/Profiles";
+ import { useEffect, useState } from "react";
+ import { Sidebar, type Screen } from "./components/Sidebar";
+ import { Create } from "./screens/Create";
+@@ -8,6 +9,7 @@ import { api, type SystemInfo } from "./lib/api";
+ 
+ export default function App() {
+   const [screen, setScreen] = useState<Screen>("create");
++  const [dirty, setDirty] = useState(false);
+   const [system, setSystem] = useState<SystemInfo | null>(null);
+ 
+   const refresh = () => api.systemInfo().then(setSystem).catch(() => setSystem(null));
+@@ -17,9 +19,10 @@ export default function App() {
+ 
+   return (
+     <div className="flex h-full">
+-      <Sidebar screen={screen} onSelect={setScreen} system={system} />
++      <Sidebar screen={screen} onSelect={(next) => { if (next !== screen && (!dirty || confirm("Discard unsaved character changes?"))) { setDirty(false); setScreen(next); } }} system={system} />
+       <main className="min-w-0 flex-1 px-7 pt-8 pb-7">
+         {screen === "create" && <Create onOpenLibrary={() => setScreen("library")} />}
++        {screen === "characters" && <Profiles onDirty={setDirty} />}
+         {screen === "jobs" && <Jobs system={system} onCreate={() => setScreen("create")} />}
+         {screen === "library" && <Library onCreate={() => setScreen("create")} />}
+         {screen === "settings" && <Settings system={system} onChanged={refresh} />}
+diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
+index 2460dfe..21bf2d7 100644
+--- a/src/components/Sidebar.tsx
++++ b/src/components/Sidebar.tsx
+@@ -1,10 +1,11 @@
+-import { Film, Layers, Settings, Sparkles } from "lucide-react";
++import { Contact, Film, Layers, Settings, Sparkles } from "lucide-react";
+ import type { SystemInfo } from "../lib/api";
+ 
+-export type Screen = "create" | "jobs" | "library" | "settings";
++export type Screen = "create" | "characters" | "jobs" | "library" | "settings";
+ 
+ const NAV: { id: Screen; label: string; icon: typeof Sparkles }[] = [
+   { id: "create", label: "Create", icon: Sparkles },
++  { id: "characters", label: "Characters", icon: Contact },
+   { id: "jobs", label: "Jobs", icon: Layers },
+   { id: "library", label: "Library", icon: Film },
+ ];
 diff --git a/src/lib/api.ts b/src/lib/api.ts
-index 9e25db8..813da4a 100644
+index 9e25db8..82c2168 100644
 --- a/src/lib/api.ts
 +++ b/src/lib/api.ts
+@@ -211,7 +211,7 @@ export type Manifest = {
+   targets: number[];
+ };
+ 
+-export type Character = { image: string; cutout: string | null; useCutout: boolean; prompt: string | null };
++export type Character = { profile?: AppliedProfile | null; image: string; cutout: string | null; useCutout: boolean; prompt: string | null };
+ 
+ export type RenderJob = {
+   id: string;
 @@ -246,6 +246,7 @@ export type ClipView = {
  export type SourceInfo = { path: string; duration: number; width: number; height: number; fps: number; hasAudio: boolean };
  
@@ -825,6 +1381,265 @@ index 9e25db8..813da4a 100644
    cancelRender: (id: string) => invoke<void>("job_cancel", { id }),
    renderProgress: (job: string) => invoke<RenderProgress | null>("render_progress", { job }),
    onClip: (handler: (c: ClipView) => void): Promise<UnlistenFn> =>
+@@ -303,3 +305,22 @@ export function timecode(seconds: number): string {
+   const s = seconds - m * 60;
+   return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+ }
++
++export const slots = {
++  front: "Front",
++  face: "Face",
++  threeQuarter: "¾ view",
++  side: "Profile",
++  back: "Back",
++};
++export type Slot = keyof typeof slots;
++export type VisionMode = "single" | "face" | "sheet";
++export type Profile = { id: string; name: string; description: string; images: Partial<Record<Slot, string>> };
++export type AppliedProfile = Omit<Profile, "images"> & { view: Slot; mode: VisionMode; vision: string | null };
++export const profiles = {
++  list: () => invoke<Profile[]>("profiles_list"),
++  save: (card: Profile) => invoke<Profile>("profile_save", { card }),
++  remove: (id: string) => invoke<void>("profile_remove", { id }),
++  apply: (id: string, person: number, profile: string, view: Slot, mode: VisionMode) =>
++    invoke<ClipView>("profile_apply", { id, person, profile, view, mode }),
++};
+diff --git a/src/screens/Profiles.tsx b/src/screens/Profiles.tsx
+new file mode 100644
+index 0000000..5eeb818
+--- /dev/null
++++ b/src/screens/Profiles.tsx
+@@ -0,0 +1,125 @@
++import { useEffect, useState } from "react";
++import { ImagePlus, Plus, Trash2, X } from "lucide-react";
++import { open } from "@tauri-apps/plugin-dialog";
++import { Button, Card, PageHeader, SectionLabel } from "../components/ui";
++import { profiles, slots, type Profile, type Slot } from "../lib/api";
++import { fileUrl } from "./create/Step";
++
++const blank: Profile = { id: "", name: "", description: "", images: {} };
++const field = "w-full rounded-field border border-stroke bg-well p-3 text-body outline-none focus:border-accent";
++
++export function Profiles({ onDirty }: { onDirty: (dirty: boolean) => void }) {
++  const [all, setAll] = useState<Profile[]>([]);
++  const [card, setCard] = useState(blank);
++  const [busy, setBusy] = useState(true);
++  const [error, setError] = useState("");
++  const [saved, setSaved] = useState(false);
++  const original = all.find((c) => c.id === card.id) ?? blank;
++  const dirty = JSON.stringify(card) !== JSON.stringify(original);
++  useEffect(() => onDirty(dirty), [dirty, onDirty]);
++  useEffect(() => {
++    profiles.list().then((items) => {
++      setAll(items);
++      setCard(items[0] ?? blank);
++    }, (e) => setError(String(e))).finally(() => setBusy(false));
++  }, []);
++
++  function edit(next: Profile) {
++    setError("");
++    setSaved(false);
++    setCard(next);
++  }
++  function select(next: Profile) {
++    if (!dirty || confirm("Discard unsaved character changes?")) edit(next);
++  }
++  async function pick(slot: Slot) {
++    try {
++      const file = await open({ multiple: false, filters: [{ name: "Reference images", extensions: ["png", "jpg", "jpeg", "webp"] }] });
++      if (file) edit({ ...card, images: { ...card.images, [slot]: file } });
++    } catch (e) { setError(String(e)); }
++  }
++  async function persist(remove = false) {
++    if (remove && !confirm(`Move “${original.name}” to the recycle bin? Existing clips keep their copies.`)) return;
++    setBusy(true);
++    try {
++      const rest = all.filter((c) => c.id !== card.id);
++      if (remove) {
++        await profiles.remove(card.id);
++        setAll(rest);
++        edit(rest[0] ?? blank);
++      } else {
++        const updated = await profiles.save(card);
++        setAll([...rest, updated].sort((a,b) => a.name.localeCompare(b.name)));
++        edit(updated);
++        setSaved(true);
++      }
++    } catch (e) { setError(String(e)); }
++    finally { setBusy(false); }
++  }
++  return (
++    <div className="flex h-full flex-col">
++      <PageHeader title="Characters" subtitle="Save a look once. Assign it to a tracked person in Create → Characters." />
++      <div className="grid min-h-0 flex-1 grid-cols-[minmax(190px,24%)_1fr] gap-5">
++        <aside className="flex flex-col gap-2 overflow-auto">
++          <Button disabled={busy} onClick={() => select(blank)} className="mb-2 flex items-center justify-center gap-2"><Plus size={16}/>New character</Button>
++          {all.map((c) => (
++            <button key={c.id} disabled={busy} onClick={() => select(c)}
++              className={`flex items-center gap-3 rounded-field border p-2 text-left ${card.id === c.id ? "border-accent/50 bg-accent/10" : "border-transparent hover:bg-glass"}`}>
++              <img src={fileUrl(c.images.face ?? c.images.front!)} alt="" className="size-12 rounded-small object-cover object-top"/>
++              <div className="min-w-0"><div className="truncate text-row font-semibold">{c.name}</div>
++                <div className="text-note text-muted">{Object.keys(c.images).length} / 5 views</div></div>
++            </button>
++          ))}
++          {!all.length && <p className="px-2 text-body text-muted">Your saved characters will appear here.</p>}
++        </aside>
++        <div className="overflow-y-auto pr-1">
++          <Card className="p-5">
++            <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
++              <div>
++                <SectionLabel trailing={card.id ? "Editing character" : "New character"}>Name</SectionLabel>
++                <input aria-label="Name" className={field} maxLength={80} placeholder="Character name" value={card.name} onChange={(e) => edit({...card, name:e.target.value})}/>
++              </div>
++              <div>
++                <SectionLabel trailing="PNG · JPG · WebP">Reference views</SectionLabel>
++                <div className="grid grid-cols-5 gap-2">
++                  {(Object.keys(slots) as Slot[]).map((slot) => {
++                    const path = card.images[slot];
++                    return <div key={slot} className="relative min-w-0">
++                      <button onClick={() => pick(slot)} aria-label={slots[slot]} className="group w-full text-left">
++                        <div className={`grid aspect-[3/4] place-items-center overflow-hidden rounded-field border bg-well group-hover:border-accent ${path ? "border-stroke" : "border-dashed border-glass-stroke"}`}>
++                          {path ? <img src={fileUrl(path)} alt={slots[slot]} className="h-full min-h-0 w-full object-contain"/> : <ImagePlus className={slot === "front" ? "text-accent" : "text-muted"} size={22}/>}
++                        </div>
++                        <div className="mt-2 text-body font-semibold">{slots[slot]}{slot === "front" && <span className="text-accent"> *</span>}</div>
++                      </button>
++                      {path && <button title={`Clear ${slots[slot]}`} className="absolute top-1 right-1 rounded-full bg-page/80 p-1" onClick={() => {
++                        const images = {...card.images};
++                        delete images[slot];
++                        edit({...card,images});
++                      }}><X size={14}/></button>}
++                    </div>;
++                  })}
++                </div>
++                <p className="mt-2 text-note text-muted">Front is required. Use one outfit, a plain or transparent background and a close portrait for Face.</p>
++              </div>
++              <div>
++                <SectionLabel trailing={`${card.description.length} / 600`}>Appearance</SectionLabel>
++                <textarea aria-label="Appearance" maxLength={600} rows={3} className={field} value={card.description}
++                  placeholder="Silver bob, amber eyes, long striped tail, dark jacket with a white collar."
++                  onChange={(e) => edit({...card,description:e.target.value})}/>
++                <p className="mt-1 text-note text-muted">Added before the clip prompt. Describe lasting features here. Put motion and camera directions in Create.</p>
++              </div>
++              {error && <p role="alert" className="text-body text-danger">{error}</p>}
++              <div className="flex items-center gap-3">
++                {card.id && <Button onClick={() => persist(true)} title="Delete character"><Trash2 size={16}/></Button>}
++                {saved && <span role="status" className="text-note text-accent">Saved locally</span>}
++                <Button className="ml-auto" variant="primary" disabled={!dirty || !card.name.trim() || !card.images.front} onClick={() => persist()}>
++                  {busy ? "Working…" : "Save character"}
++                </Button>
++              </div>
++            </fieldset>
++          </Card>
++        </div>
++      </div>
++    </div>
++  );
++}
+diff --git a/src/screens/create/Characters.tsx b/src/screens/create/Characters.tsx
+index 85b09b9..f8cf644 100644
+--- a/src/screens/create/Characters.tsx
++++ b/src/screens/create/Characters.tsx
+@@ -1,8 +1,8 @@
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import { ArrowRight, LoaderCircle, Plus, TriangleAlert, X } from "lucide-react";
+ import { open } from "@tauri-apps/plugin-dialog";
+-import { clipApi, joinPath, type ClipView } from "../../lib/api";
+-import { Note, Toggle, fileUrl } from "./Step";
++import { profiles, slots, type Profile, type VisionMode, type Slot, clipApi, joinPath, type ClipView } from "../../lib/api";
++import { Note, Segmented, Toggle, fileUrl } from "./Step";
+ 
+ export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg"];
+ /** Below this the renderer loses the face and details (docs/RENDER.md). */
+@@ -16,7 +16,7 @@ export async function pickImage(): Promise<string | null> {
+ /** Step 3: for every person being replaced, who they are now → the character they become, cut out on grey. */
+ export function CharactersStep({ clip, busy, onPick }: { clip: ClipView; busy: number[]; onPick: (person: number, image?: string) => void }) {
+   if (!clip.manifest || !clip.prepDir) {
+-    return <Note tone="faint">One image per person you replace; you see who is who once prep is done.</Note>;
++    return <Note tone="faint">Prepare the clip to assign a saved character or a single image.</Note>;
+   }
+   return (
+     <div className="flex flex-col gap-2">
+@@ -24,8 +24,7 @@ export function CharactersStep({ clip, busy, onPick }: { clip: ClipView; busy: n
+         <PersonRow key={person} clip={clip} person={person} busy={busy.includes(person)} onPick={onPick} />
+       ))}
+       <Note tone="faint">
+-        Each person gets their own character; Wan renders one person per render. Drop an image on the window to give it
+-        to the first person without one.
++        Apply to save the selected views with this clip. Later edits in Characters take effect when you apply again.
+       </Note>
+     </div>
+   );
+@@ -85,6 +84,7 @@ function PersonRow({ clip, person, busy, onPick }: { clip: ClipView; person: num
+           </button>
+         )}
+       </div>
++      <ProfilePicker key={clip.id + ":" + person + ":" + character?.image} clip={clip} person={person} busy={busy} />
+       {character?.cutout && (
+         <div className="flex items-center gap-2 border-t border-stroke pt-2">
+           <img src={fileUrl(character.image)} alt="Before the cutout" className="size-9 rounded-small object-cover" />
+@@ -100,3 +100,61 @@ function PersonRow({ clip, person, busy, onPick }: { clip: ClipView; person: num
+     </div>
+   );
+ }
++
++function ProfilePicker({ clip, person, busy }: { clip: ClipView; person: number; busy: boolean }) {
++  const applied = clip.characters[String(person)]?.profile;
++  const [cards, setCards] = useState<Profile[]>([]);
++  const [id, setId] = useState(applied?.id ?? "");
++  const [view, setView] = useState<Slot>(applied?.view ?? "front");
++  const [mode, setMode] = useState<VisionMode>(applied?.mode ?? "single");
++  const [saving, setSaving] = useState(false);
++  const [error, setError] = useState("");
++  useEffect(() => {
++    profiles.list().then(setCards, (e) => setError(String(e)));
++  }, []);
++  const card = cards.find((c) => c.id === id);
++  const body = card?.images[view] ? view : "front";
++  const canSheet = card && Object.keys(card.images).length > 1;
++  const vision = (mode === "face" && !card?.images.face) || (mode === "sheet" && !canSheet) ? "single" : mode;
++  async function apply() {
++    setSaving(true);
++    setError("");
++    try { await profiles.apply(clip.id, person, id, body, vision); }
++    catch (e) { setError(String(e)); }
++    finally { setSaving(false); }
++  }
++  return (
++    <fieldset disabled={busy || saving} className="flex min-w-0 flex-col gap-2">
++      {applied && <div className="flex items-center gap-2 text-note text-accent">
++        {applied.vision && <img className="size-12 rounded-small object-contain" src={fileUrl(applied.vision)} alt="Applied CLIP Vision input"/>}
++        <span className="break-all">Applied · {applied.name} · {slots[applied.view]} · {applied.mode}</span>
++      </div>}
++      {cards.length > 0 ? <select aria-label="Saved character" className="w-full rounded-small border border-stroke bg-sidebar p-2 text-body"
++        value={card ? id : ""} onChange={(e) => { setId(e.target.value); setView("front"); setMode("single"); setError(""); }}>
++        <option value="">Choose saved character…</option>
++        {cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
++      </select> : <Note tone="faint">Add reusable references in Characters.</Note>}
++      {card && <>
++        <div className="flex items-center gap-2">
++          <img alt="Body reference" src={fileUrl(card.images[body]!)} className="h-16 w-12 rounded-small object-contain"/>
++          <label className="flex flex-1 flex-col gap-1 text-note text-muted">Body reference · VAE
++            <select className="rounded-small border border-stroke bg-sidebar p-1.5 text-body text-text" value={body} onChange={(e) => setView(e.target.value as Slot)}>
++              {(Object.keys(slots) as Slot[]).filter((s) => s !== "face" && card.images[s]).map((s) => <option key={s} value={s}>{slots[s]}</option>)}
++            </select>
++          </label>
++        </div>
++        <Segmented<VisionMode> value={vision} onChange={setMode} options={[
++          { value:"single", label:"Single" }, { value:"face", label:"Face", disabled:!card.images.face },
++          { value:"sheet", label:"Sheet", disabled:!canSheet },
++        ]}/>
++        <Note tone="faint">{vision === "single" ? "Both inputs use the selected body view."
++          : vision === "face" ? "Experimental · CLIP Vision uses the portrait. The body stays on VAE."
++          : "Experimental · CLIP Vision uses a grid of all saved views. Fine details may blend."}</Note>
++        <button className="rounded-full bg-glass py-2 text-body font-semibold hover:bg-glass-hover disabled:opacity-50" onClick={apply}>
++          {saving ? "Preparing…" : "Apply to Person " + person}
++        </button>
++      </>}
++      {error && <Note tone="bad">{error}</Note>}
++    </fieldset>
++  );
++}
 diff --git a/src/screens/create/ClipWorkspace.tsx b/src/screens/create/ClipWorkspace.tsx
 index 9f00e1e..1587fdb 100644
 --- a/src/screens/create/ClipWorkspace.tsx
@@ -858,6 +1673,18 @@ index 9f00e1e..1587fdb 100644
      </div>
    );
  }
+diff --git a/src/screens/create/Prompt.tsx b/src/screens/create/Prompt.tsx
+index 007088a..189023f 100644
+--- a/src/screens/create/Prompt.tsx
++++ b/src/screens/create/Prompt.tsx
+@@ -30,6 +30,7 @@ export function PromptStep({ clip, person }: { clip: ClipView; person: number |
+ 
+   return (
+     <div className="flex flex-col gap-2">
++      {character.profile?.description && <div className="rounded-field bg-well p-2.5 text-note text-muted break-words"><b>Appearance · included before prompt</b><div>{character.profile.description}</div></div>}
+       <textarea
+         value={text}
+         onChange={(e) => setText(e.target.value)}
 diff --git a/src/screens/create/Render.tsx b/src/screens/create/Render.tsx
 index 5d58534..f248728 100644
 --- a/src/screens/create/Render.tsx

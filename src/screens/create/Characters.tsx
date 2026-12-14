@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, LoaderCircle, Plus, TriangleAlert, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { clipApi, joinPath, type ClipView } from "../../lib/api";
-import { Note, Toggle, fileUrl } from "./Step";
+import { profiles, slots, type Profile, type VisionMode, type Slot, clipApi, joinPath, type ClipView } from "../../lib/api";
+import { Note, Segmented, Toggle, fileUrl } from "./Step";
 
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg"];
 /** Below this the renderer loses the face and details (docs/RENDER.md). */
@@ -16,7 +16,7 @@ export async function pickImage(): Promise<string | null> {
 /** Step 3: for every person being replaced, who they are now → the character they become, cut out on grey. */
 export function CharactersStep({ clip, busy, onPick }: { clip: ClipView; busy: number[]; onPick: (person: number, image?: string) => void }) {
   if (!clip.manifest || !clip.prepDir) {
-    return <Note tone="faint">One image per person you replace; you see who is who once prep is done.</Note>;
+    return <Note tone="faint">Prepare the clip to assign a saved character or a single image.</Note>;
   }
   return (
     <div className="flex flex-col gap-2">
@@ -24,8 +24,7 @@ export function CharactersStep({ clip, busy, onPick }: { clip: ClipView; busy: n
         <PersonRow key={person} clip={clip} person={person} busy={busy.includes(person)} onPick={onPick} />
       ))}
       <Note tone="faint">
-        Each person gets their own character; Wan renders one person per render. Drop an image on the window to give it
-        to the first person without one.
+        Apply to save the selected views with this clip. Later edits in Characters take effect when you apply again.
       </Note>
     </div>
   );
@@ -85,6 +84,7 @@ function PersonRow({ clip, person, busy, onPick }: { clip: ClipView; person: num
           </button>
         )}
       </div>
+      <ProfilePicker key={clip.id + ":" + person + ":" + character?.image} clip={clip} person={person} busy={busy} />
       {character?.cutout && (
         <div className="flex items-center gap-2 border-t border-stroke pt-2">
           <img src={fileUrl(character.image)} alt="Before the cutout" className="size-9 rounded-small object-cover" />
@@ -98,5 +98,63 @@ function PersonRow({ clip, person, busy, onPick }: { clip: ClipView; person: num
         </div>
       )}
     </div>
+  );
+}
+
+function ProfilePicker({ clip, person, busy }: { clip: ClipView; person: number; busy: boolean }) {
+  const applied = clip.characters[String(person)]?.profile;
+  const [cards, setCards] = useState<Profile[]>([]);
+  const [id, setId] = useState(applied?.id ?? "");
+  const [view, setView] = useState<Slot>(applied?.view ?? "front");
+  const [mode, setMode] = useState<VisionMode>(applied?.mode ?? "single");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    profiles.list().then(setCards, (e) => setError(String(e)));
+  }, []);
+  const card = cards.find((c) => c.id === id);
+  const body = card?.images[view] ? view : "front";
+  const canSheet = card && Object.keys(card.images).length > 1;
+  const vision = (mode === "face" && !card?.images.face) || (mode === "sheet" && !canSheet) ? "single" : mode;
+  async function apply() {
+    setSaving(true);
+    setError("");
+    try { await profiles.apply(clip.id, person, id, body, vision); }
+    catch (e) { setError(String(e)); }
+    finally { setSaving(false); }
+  }
+  return (
+    <fieldset disabled={busy || saving} className="flex min-w-0 flex-col gap-2">
+      {applied && <div className="flex items-center gap-2 text-note text-accent">
+        {applied.vision && <img className="size-12 rounded-small object-contain" src={fileUrl(applied.vision)} alt="Applied CLIP Vision input"/>}
+        <span className="break-all">Applied · {applied.name} · {slots[applied.view]} · {applied.mode}</span>
+      </div>}
+      {cards.length > 0 ? <select aria-label="Saved character" className="w-full rounded-small border border-stroke bg-sidebar p-2 text-body"
+        value={card ? id : ""} onChange={(e) => { setId(e.target.value); setView("front"); setMode("single"); setError(""); }}>
+        <option value="">Choose saved character…</option>
+        {cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select> : <Note tone="faint">Add reusable references in Characters.</Note>}
+      {card && <>
+        <div className="flex items-center gap-2">
+          <img alt="Body reference" src={fileUrl(card.images[body]!)} className="h-16 w-12 rounded-small object-contain"/>
+          <label className="flex flex-1 flex-col gap-1 text-note text-muted">Body reference · VAE
+            <select className="rounded-small border border-stroke bg-sidebar p-1.5 text-body text-text" value={body} onChange={(e) => setView(e.target.value as Slot)}>
+              {(Object.keys(slots) as Slot[]).filter((s) => s !== "face" && card.images[s]).map((s) => <option key={s} value={s}>{slots[s]}</option>)}
+            </select>
+          </label>
+        </div>
+        <Segmented<VisionMode> value={vision} onChange={setMode} options={[
+          { value:"single", label:"Single" }, { value:"face", label:"Face", disabled:!card.images.face },
+          { value:"sheet", label:"Sheet", disabled:!canSheet },
+        ]}/>
+        <Note tone="faint">{vision === "single" ? "Both inputs use the selected body view."
+          : vision === "face" ? "Experimental · CLIP Vision uses the portrait. The body stays on VAE."
+          : "Experimental · CLIP Vision uses a grid of all saved views. Fine details may blend."}</Note>
+        <button className="rounded-full bg-glass py-2 text-body font-semibold hover:bg-glass-hover disabled:opacity-50" onClick={apply}>
+          {saving ? "Preparing…" : "Apply to Person " + person}
+        </button>
+      </>}
+      {error && <Note tone="bad">{error}</Note>}
+    </fieldset>
   );
 }
