@@ -1,0 +1,47 @@
+name: Windows portable
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/portable.yml']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Test and build Windows x64
+        shell: cmd
+        run: call Build-Local.cmd <nul
+      - name: Verify and stage portable files
+        shell: pwsh
+        run: |
+          $bin = 'release/Kawarimi-Local'
+          foreach ($file in 'Kawarimi-Local.exe','onnxruntime_providers_cuda.dll','onnxruntime_providers_shared.dll') {
+            $stream = [IO.File]::OpenRead((Resolve-Path "$bin/$file").Path)
+            try {
+              $reader = [IO.BinaryReader]::new($stream)
+              if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Invalid executable $file" }
+              $stream.Position = 60
+              $stream.Position = $reader.ReadUInt32()
+              if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "Expected x64 PE $file" }
+            } finally { $stream.Dispose() }
+          }
+          New-Item -ItemType Directory -Path portable/release
+          Copy-Item $bin portable/release/ -Recurse
+          Copy-Item Run-Local.cmd,LOCAL-RU.md portable/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kawarimi-Local-Windows-x64
+          path: portable/
+          if-no-files-found: error
