@@ -1,0 +1,1082 @@
+diff --git a/.gitignore b/.gitignore
+index ff5ebaa..2d895c6 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -10,3 +10,5 @@ src-tauri/gen/
+ .DS_Store
+ /release/
+ /src-tauri/resources/ort/
++
++/local-data/
+diff --git a/Build-Local.cmd b/Build-Local.cmd
+new file mode 100644
+index 0000000..1227a11
+--- /dev/null
++++ b/Build-Local.cmd
+@@ -0,0 +1,30 @@
++@echo off
++setlocal
++cd /d "%~dp0" || exit /b 1
++set "CARGO_TARGET_DIR=%CD%\target"
++set "CARGO_BUILD_TARGET="
++set "ORT_SKIP_DOWNLOAD="
++where node >nul 2>nul || goto missing
++where pnpm >nul 2>nul || goto missing
++where cargo >nul 2>nul || goto missing
++call pnpm install --frozen-lockfile || goto failed
++cargo test --locked -p kawarimi-comfy || goto failed
++call pnpm tauri build --no-bundle -- --locked || goto failed
++set "BIN=target\release"
++set "OUT=release\Kawarimi-Local"
++if not exist "%OUT%" mkdir "%OUT%"
++if not exist "%OUT%" goto failed
++copy /y "%BIN%\kawarimi.exe" "%OUT%\Kawarimi-Local.exe" >nul || goto failed
++for %%F in (onnxruntime_providers_cuda.dll onnxruntime_providers_shared.dll) do (
++    copy /y "%BIN%\%%F" "%OUT%\" >nul || goto failed
++)
++copy /y "src-tauri\resources\THIRD_PARTY_LICENSES.md" "%OUT%\" >nul || goto failed
++copy /y "LICENSE" "%OUT%\" >nul || goto failed
++echo Built %OUT%\Kawarimi-Local.exe
++exit /b 0
++:missing
++echo Missing Node, pnpm or Cargo. See LOCAL-RU.md.
++:failed
++echo Build failed. See the first error above.
++pause
++exit /b 1
+diff --git a/Cargo.lock b/Cargo.lock
+index 01555b7..590613b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1909,6 +1909,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
+ dependencies = [
+  "bytemuck",
+  "byteorder-lite",
++ "image-webp",
+  "moxcms",
+  "num-traits",
+  "png 0.18.1",
+@@ -1916,6 +1917,16 @@ dependencies = [
+  "zune-jpeg",
+ ]
+ 
++[[package]]
++name = "image-webp"
++version = "0.2.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
++dependencies = [
++ "byteorder-lite",
++ "quick-error",
++]
++
+ [[package]]
+ name = "indexmap"
+ version = "1.9.3"
+@@ -3332,6 +3343,12 @@ version = "0.1.30"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+ 
++[[package]]
++name = "quick-error"
++version = "2.0.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
++
+ [[package]]
+ name = "quick-xml"
+ version = "0.42.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index 5ed05af..83f1840 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -26,7 +26,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
+ tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "process", "sync"] }
+ futures-util = "0.3"
+ tempfile = "3"
+-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
++image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+ ndarray = "0.17"
+ ort = { version = "=2.0.0-rc.14", features = ["cuda"] }
+ 
+diff --git a/LOCAL-RU.md b/LOCAL-RU.md
+new file mode 100644
+index 0000000..6b0b222
+--- /dev/null
++++ b/LOCAL-RU.md
+@@ -0,0 +1,30 @@
++# Kawarimi Local · Windows x64
++
++Локальный форк [Kawarimi v0.2.1](https://github.com/jutsuhq/kawarimi-local-character-swap/tree/v0.2.1), коммит 39e3a23ec17fcd02d0d4ac1ff5f0da2efbc6682a. В архиве исходники и сценарии сборки. Готового EXE нет. README и docs описывают оригинал, изменения форка описаны здесь.
++
++## Сборка
++
++1. Распакуй архив в M:\ так, чтобы Build-Local.cmd оказался в M:\Kawarimi-dev. Используй пустую папку. Исходная установка не нужна для компиляции.
++2. Требуются Windows 11 x64, Visual Studio Build Tools с Desktop development with C++, MSVC x64 и Windows SDK, Rust stable x86_64-pc-windows-msvc, Node.js 24, pnpm 11.22.0, Git и WebView2 Runtime. Скрипты не устанавливают системные компоненты. Python для сборки не нужен.
++3. В терминале из M:\Kawarimi-dev запусти .\Build-Local.cmd. Нужен интернет для npm, Cargo, edgetam-onnx и ONNX Runtime с CUDA. Это зависимости сборки. Скрипт не скачивает веса Wan, не ставит ComfyUI и не запускает приложение. При ошибке загрузки с cdn.pyke.io проверь доступность указанного Cargo адреса. ORT_SKIP_DOWNLOAD для сборки выставлять нельзя.
++4. После успешной сборки в release\Kawarimi-Local появятся Kawarimi-Local.exe, две DLL провайдеров ONNX и лицензии. Установщик не создаётся. Оставь DLL рядом с EXE.
++
++## Запуск и данные
++
++Закрой обычный Kawarimi. Запускай .\Run-Local.cmd. Перед подтверждением проверь пути. Если каталог или Python не найдены, скрипт остановится. Стандартные пути идут через существующий Junction %APPDATA%\dev.kawarimi.app на M:\Kawarimi\dev.kawarimi.app. Переменные KAWARIMI_ASSETS и KAWARIMI_COMFY имеют приоритет.
++
++- assets и comfy общие с оригиналом, включая comfy\venv. При работе ComfyUI пишет логи, extra_model_paths.yaml, служебные файлы и кэш. GPU-блокировка общая. Не запускай обе версии одновременно. Управление моделями и очистка общего кэша в Settings влияют на обе версии. Если установленные модели отображаются как отсутствующие, сначала проверь пути и версию окружения.
++- Профиль настроек форка находится в %APPDATA%\dev.kawarimi.local. Run-Local.cmd хранит проекты и задания отдельно в M:\Kawarimi-dev\local-data. Прямой запуск EXE использует каталоги clips и jobs профиля форка. Старые проекты автоматически не импортируются. Для возврата закрой форк и запусти оригинал.
++- Обычный референс персонажа нужен и при включённом Anchor. Путь кадра выбирается в текущем рабочем окне. При постановке в очередь копия изображения сохраняется в каталоге рендера. Повтор задания использует эту копию.
++
++## Быстрая проверка на GPU
++
++1. Подготовь короткий клип, выбери человека и референс. В шаге Render оставь Auto и Disabled. Ожидается Q3_K_M на RTX 3070 и Q4_K_M на 3080 Ti. Пороги Auto сохранены из оригинала, Q4 от 12 ГБ, FP8 от 16 ГБ с округлением.
++2. Нажми Export first frame (PNG) и выбери новое имя. Это кадр 0 подготовленного normalized.mp4 после обрезки клипа. Существующий файл не перезаписывается. Замени персонажа во внешнем редакторе, сохрани фон и положение тела.
++3. Выбери Use custom image и загрузи полный непрозрачный PNG, JPG или WebP. Сверь превью. Минимум 16 пикселей по каждой стороне, отклонение пропорций от клипа до 2%. Кадр масштабируется с Lanczos3 и при необходимости слегка обрезается по центру. Альфа отбрасывается. Портрет вместо полного кадра с другими пропорциями должен вызвать ошибку.
++4. На 3070 выбери установленную Q4_K_M. Проверь предупреждение и запусти Draft. Проверь совпадение первого кадра и продолжение движения, затем Final. В graph.json задания узел 1 задаёт веса, 30 загружает кадр, 101 принимает continue_motion, 106 соединяет кадры через ImageBatch. При Disabled узел 30 отсутствует.
++5. Нехватка VRAM сама по себе не блокирует запуск. Сохранены штатный offload и проверка RAM с файлом подкачки. Принудительный FP8 требует установленных весов и может завершиться OOM на обеих картах. Qwen-Image-Edit больше не вызывается. Установленные файлы Qwen остаются в хранилище.
++
++## Что проверено
++
++Linux, pnpm build, 58 прошедших тестов kawarimi-comfy и один пропущенный тест живого сервера. Проверены три формата и отказ на неверных пропорциях, Draft Q4 и Final FP8 на имитации ComfyUI с 8 ГБ. В Chromium с имитацией Tauri проверены превью, предупреждения, сброс Auto и Disabled, команды рендера и экспорта. cargo check для x86_64-pc-windows-msvc прошёл для приложения и тестов workspace с ORT_SKIP_DOWNLOAD=1 без линковки. Обычная загрузка ONNX Runtime вернула HTTP 403 в облачной среде. Windows-скрипты, реальный экспорт FFmpeg, запуск EXE и рендер на GPU здесь не проверялись.
+diff --git a/Run-Local.cmd b/Run-Local.cmd
+new file mode 100644
+index 0000000..89b55f5
+--- /dev/null
++++ b/Run-Local.cmd
+@@ -0,0 +1,26 @@
++@echo off
++setlocal
++cd /d "%~dp0" || exit /b 1
++set "EXE=%CD%\release\Kawarimi-Local\Kawarimi-Local.exe"
++if not exist "%EXE%" (
++    echo Run Build-Local.cmd first.
++    pause
++    exit /b 1
++)
++if not defined KAWARIMI_ASSETS set "KAWARIMI_ASSETS=%APPDATA%\dev.kawarimi.app\assets"
++if not defined KAWARIMI_COMFY set "KAWARIMI_COMFY=%APPDATA%\dev.kawarimi.app\comfy"
++if not exist "%KAWARIMI_ASSETS%\." goto missing
++if not exist "%KAWARIMI_COMFY%\venv\Scripts\python.exe" goto missing
++set "KAWARIMI_JOBS=%CD%\local-data\jobs"
++set "KAWARIMI_CLIPS=%CD%\local-data\clips"
++echo Shared models: "%KAWARIMI_ASSETS%"
++echo Shared runtime: "%KAWARIMI_COMFY%"
++echo Close the original app. ComfyUI will write logs and runtime files to its shared folder.
++choice /C YN /M "Start Kawarimi Local"
++if errorlevel 2 exit /b 0
++if errorlevel 1 start "" "%EXE%"
++exit /b 0
++:missing
++echo Missing existing assets or ComfyUI. Check the junction and KAWARIMI_ASSETS / KAWARIMI_COMFY.
++pause
++exit /b 1
+diff --git a/crates/kawarimi-comfy/src/anchor.rs b/crates/kawarimi-comfy/src/anchor.rs
+index 3bf6b85..d95b0f2 100644
+--- a/crates/kawarimi-comfy/src/anchor.rs
++++ b/crates/kawarimi-comfy/src/anchor.rs
+@@ -1,127 +1,29 @@
+-//! An anchor first frame: Qwen-Image-Edit puts the character, outfit included, into the clip's frame 0, and Wan's
+-//! first window starts from it ([`crate::wan::Inputs::anchor`]). On 8 GB it raised likeness from 0.441 to 0.530 and
+-//! kept the face and hair, at 26 minutes for the edit (docs/RENDER.md). Imagination Studio's Character Swap
+-//! (Apache-2.0, `spark/spark_swap.py`) does the same, with the prompt and the no-op check used here.
+-
++//! Full-frame input for the first Wan window.
+ use std::path::Path;
+-use std::time::Duration;
+-
+-use anyhow::{Context, Result, bail};
+-use image::{GrayImage, RgbImage};
+-use kawarimi_assets::{Store, manifest};
++use anyhow::{Context, Result};
++use image::RgbImage;
+ use kawarimi_media::Ffmpeg;
+-use serde_json::{Value, json};
+-
+-use crate::job::{Comfy, atomically};
+-use crate::wan::Inputs;
+-use crate::{Extras, PromptState};
+-
+-const TEMPLATE: &str = include_str!("../data/anchor-edit.api.json");
+-/// The node whose output is the anchor.
+-pub const SAVE_NODE: &str = "18";
+-/// Mean grey-level change inside the person's mask below which the edit returned the frame unchanged.
+-pub const MIN_CHANGE: f32 = 6.0;
+-/// The pixel count Qwen-Image-Edit encodes its reference images at (`TextEncodeQwenImageEditPlus`).
+-const EDIT_PIXELS: f64 = 1024.0 * 1024.0;
+-
+-/// Points ComfyUI at the edit model's folder, installed or not yet: the models are found once they are there, without
+-/// starting ComfyUI again.
+-pub fn extras(extras: &mut Extras, store: &Store) {
+-    let dir = store.dir(&manifest::QWEN_EDIT);
+-    extras.folders.extend(["diffusion_models", "text_encoders", "vae", "loras"].map(|kind| (kind, dir.clone())));
+-}
+-
+-/// The edit graph: `frame` (uploaded, `width`×`height`) edited at ~1 MP with `character` in it, saved under `prefix`
+-/// at the frame's size.
+-pub fn graph(frame: &str, character: &str, width: u32, height: u32, seed: u64, prefix: &str) -> Result<Value> {
+-    let mut graph: Value = serde_json::from_str(TEMPLATE)?;
+-    let scale = (EDIT_PIXELS / (width * height).max(1) as f64).sqrt();
+-    let snap = |side: u32| ((side as f64 * scale / 8.0).round() as u32 * 8).max(8);
+-    for (node, input, value) in [
+-        ("7", "image", json!(frame)),
+-        ("8", "image", json!(character)),
+-        ("9", "width", json!(snap(width))),
+-        ("9", "height", json!(snap(height))),
+-        ("15", "seed", json!(seed)),
+-        ("17", "width", json!(width)),
+-        ("17", "height", json!(height)),
+-        ("18", "filename_prefix", json!(prefix)),
+-    ] {
+-        *graph.pointer_mut(&format!("/{node}/inputs/{input}")).with_context(|| format!("the edit template has no {node}.{input}"))? = value;
+-    }
+-    Ok(graph)
+-}
+-
+-/// Mean absolute grey-level change between `frame` and `anchor` where `mask` is set; `None` without a person.
+-pub fn change(frame: &RgbImage, anchor: &RgbImage, mask: &GrayImage) -> Option<f32> {
+-    let grey = |p: &image::Rgb<u8>| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+-    let (sum, count) = frame
+-        .pixels()
+-        .zip(anchor.pixels())
+-        .zip(mask.pixels())
+-        .filter(|(_, m)| m[0] > 127)
+-        .fold((0.0, 0u32), |(sum, count), ((a, b), _)| (sum + (grey(a) - grey(b)).abs(), count + 1));
+-    (count > 0).then(|| sum / count as f32)
+-}
++use crate::render::Clip;
+ 
+-/// Makes the anchor for the render `inputs` into `anchor` (a PNG): `frame` and `mask` are frame 0 of prep's
+-/// `normalized.mp4` and `mask.mp4` at the render size, `reference` the character as Wan gets it (`wan::reference`).
+-/// ComfyUI's models are freed after, for Wan. Fails when the edit fails or changed nothing; the render then goes on
+-/// without an anchor. Stops, taking the edit off ComfyUI, once `cancelled` says so.
+-pub fn make(
+-    comfy: &impl Comfy,
+-    frame: &RgbImage,
+-    mask: &GrayImage,
+-    reference: &Path,
+-    anchor: &Path,
+-    inputs: &Inputs,
+-    cancelled: &dyn Fn() -> bool,
+-) -> Result<()> {
+-    let (width, height, prefix) = (inputs.width, inputs.height, format!("{}-anchor", inputs.prefix));
+-    let dir = anchor.parent().context("the anchor's folder")?;
+-    let frame_file = dir.join("anchor-frame.png");
+-    frame.save(&frame_file)?;
+-    let upload = |file: &Path, what: &str| comfy.upload(file, &format!("{}-{what}", prefix.replace('/', "-")));
+-    let graph = graph(&upload(&frame_file, "frame.png")?, &upload(reference, "character.png")?, width, height, inputs.seed, &prefix)?;
+-    let edited = atomically(anchor, |part| {
+-        let edited = run(comfy, &graph, part, cancelled);
+-        comfy.free()?;
+-        edited?;
+-        let edited = image::open(part)?.to_rgb8();
+-        anyhow::ensure!(edited.dimensions() == (width, height), "the anchor is {:?}, not {width}×{height}", edited.dimensions());
+-        match change(frame, &edited, mask) {
+-            Some(change) if change >= MIN_CHANGE => Ok(()),
+-            Some(change) => bail!("the edit left the person as it was (grey-level change {change:.1})"),
+-            None => bail!("frame 0 has no person"),
+-        }
+-    });
+-    let _ = std::fs::remove_file(&frame_file);
+-    edited
+-}
+-
+-/// A video's first frame at `width`×`height`, for [`make`].
+ pub fn first_frame(ffmpeg: &Ffmpeg, video: &Path, width: u32, height: u32) -> Result<RgbImage> {
+     let rgb = ffmpeg.frames(video, width, height, None)?.next().context("the video has no frames")??;
+     RgbImage::from_raw(width, height, rgb).context("a short frame")
+ }
+ 
+-fn run(comfy: &impl Comfy, graph: &Value, dest: &Path, cancelled: &dyn Fn() -> bool) -> Result<()> {
+-    let prompt = comfy.queue(graph)?;
+-    loop {
+-        if cancelled() {
+-            let _ = comfy.cancel(&prompt);
+-            bail!("cancelled");
+-        }
+-        match comfy.state(&prompt)? {
+-            PromptState::Pending | PromptState::Running => std::thread::sleep(Duration::from_secs(1)),
+-            PromptState::Done(outputs) => {
+-                let image = outputs.into_iter().find(|o| o.node == SAVE_NODE).context("the edit saved no image")?;
+-                return comfy.fetch(&image, dest);
+-            }
+-            PromptState::Failed(error) => bail!("the edit failed: {error}"),
+-            PromptState::Unknown => bail!("ComfyUI lost the edit"),
+-        }
+-    }
++/// Decode before queueing so retries never depend on the user's original file.
++pub fn custom_frame(path: &Path, clip: &Clip) -> Result<image::RgbImage> {
++    use image::{ImageFormat, ImageReader};
++    let reader = ImageReader::open(path)?.with_guessed_format()?;
++    anyhow::ensure!(matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)), "Choose PNG, JPEG or WebP");
++    let mut decoder = reader.into_decoder()?;
++    let orientation = image::ImageDecoder::orientation(&mut decoder)?;
++    let mut frame = image::DynamicImage::from_decoder(decoder)?;
++    frame.apply_orientation(orientation);
++    let (w, h) = (frame.width(), frame.height());
++    anyhow::ensure!(w >= 16 && h >= 16 && clip.width > 0 && clip.height > 0, "Invalid frame dimensions");
++    let ratio = (w as f64 * clip.height as f64) / (h as f64 * clip.width as f64);
++    anyhow::ensure!((ratio - 1.0).abs() <= 0.02, "Image {w}×{h} must match the clip aspect ratio ({}×{}, ±2%)", clip.width, clip.height);
++    Ok(frame.into_rgb8())
+ }
+ 
+ #[cfg(test)]
+@@ -129,27 +31,17 @@ mod tests {
+     use super::*;
+ 
+     #[test]
+-    fn the_edit_graph_is_filled_in() {
+-        let graph = graph("f.png", "c.png", 848, 480, 7, "kawarimi/job/anchor").unwrap();
+-        assert_eq!(graph["7"]["inputs"]["image"], "f.png");
+-        assert_eq!(graph["8"]["inputs"]["image"], "c.png");
+-        assert_eq!((graph["9"]["inputs"]["width"].clone(), graph["9"]["inputs"]["height"].clone()), (json!(1360), json!(768)));
+-        assert_eq!((graph["17"]["inputs"]["width"].clone(), graph["17"]["inputs"]["height"].clone()), (json!(848), json!(480)));
+-        assert_eq!(graph["15"]["inputs"]["seed"], 7);
+-        assert_eq!(graph[SAVE_NODE]["inputs"]["filename_prefix"], "kawarimi/job/anchor");
+-        assert_eq!(graph["10"]["inputs"]["image2"], json!(["8", 0]));
+-    }
+-
+-    #[test]
+-    fn change_counts_only_the_person() {
+-        let frame = RgbImage::from_pixel(4, 2, image::Rgb([100; 3]));
+-        let mut anchor = frame.clone();
+-        anchor.put_pixel(0, 0, image::Rgb([120; 3]));
+-        anchor.put_pixel(3, 1, image::Rgb([0; 3]));
+-        let mut mask = GrayImage::new(4, 2);
+-        mask.put_pixel(0, 0, image::Luma([255]));
+-        mask.put_pixel(1, 0, image::Luma([255]));
+-        assert!((change(&frame, &anchor, &mask).unwrap() - 10.0).abs() < 1e-3);
+-        assert_eq!(change(&frame, &anchor, &GrayImage::new(4, 2)), None);
++    fn full_frame_formats_and_aspect_ratio() {
++        let tmp = tempfile::tempdir().unwrap();
++        let clip = Clip { width: 1920, height: 1080, frames: 40 };
++        for ext in ["jpg", "png", "webp"] {
++            let path = tmp.path().join(format!("test.{ext}"));
++            RgbImage::new(160, 90).save(&path).unwrap();
++            assert_eq!(custom_frame(&path, &clip).unwrap().dimensions(), (160, 90));
++            RgbImage::new(90, 160).save(&path).unwrap();
++            assert!(custom_frame(&path, &clip).is_err());
++            std::fs::write(&path, b"invalid").unwrap();
++            assert!(custom_frame(&path, &clip).is_err());
++        }
+     }
+ }
+diff --git a/crates/kawarimi-comfy/src/bin/kawarimi-comfy.rs b/crates/kawarimi-comfy/src/bin/kawarimi-comfy.rs
+index f4320ab..f3aff8e 100644
+--- a/crates/kawarimi-comfy/src/bin/kawarimi-comfy.rs
++++ b/crates/kawarimi-comfy/src/bin/kawarimi-comfy.rs
+@@ -5,7 +5,7 @@
+ //!     kawarimi-comfy render  --prep <folder> --character <png> --out <mp4> [--jobs .cache/jobs]
+ //!                            [--preset draft|final] [--frames N] [--steps N] [--short-side N] [--window N]
+ //!                            [--seed 0] [--prompt <text>] [--model wan-animate-q3km|q4km|fp8, by default from the VRAM] [--comfy-args "<ComfyUI flags>"]
+-//!                            [--anchor]   first frame from Qwen-Image-Edit (kawarimi-fetch qwen-edit)
++//!                            [--anchor]   use custom-anchor.png from the prep folder
+ //!     kawarimi-comfy resume  [--jobs .cache/jobs]     runs every unfinished job, oldest first
+ //!     kawarimi-comfy finish  --prep <folder> --video <ComfyUI's mp4> --out <mp4> [--frames N]
+ //!
+@@ -83,10 +83,6 @@ fn main() -> Result<()> {
+                 window: number("--window")?,
+                 anchor: args.iter().any(|a| a == "--anchor"),
+             };
+-            if settings.anchor {
+-                let asset = &manifest::QWEN_EDIT;
+-                anyhow::ensure!(store.status(asset) == Status::Installed, "{} is not installed (kawarimi-fetch {})", asset.title, asset.id);
+-            }
+             let spec = Spec {
+                 source: Source::Prepared { folder: std::path::absolute(required("--prep", "folder")?)? },
+                 character: required("--character", "png")?,
+diff --git a/crates/kawarimi-comfy/src/job.rs b/crates/kawarimi-comfy/src/job.rs
+index 07a7fba..6cb2113 100644
+--- a/crates/kawarimi-comfy/src/job.rs
++++ b/crates/kawarimi-comfy/src/job.rs
+@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
+ use serde::{Deserialize, Serialize};
+ use serde_json::Value;
+ 
+-use crate::anchor;
++
+ use crate::client::{Client, Output, PromptState};
+ use crate::ram::{self, Guard, Stats, Verdict};
+ use crate::render::{self, Clip, Settings, Uploads};
+@@ -538,11 +538,15 @@ impl<B: Backend> Runner<'_, B> {
+                 let image = image::open(&job.spec.character).with_context(|| format!("reading {}", job.spec.character.display()))?;
+                 atomically(&reference, |part| Ok(wan::reference(&image, inputs.width, inputs.height).save(part)?))?;
+                 let inputs = if job.spec.settings.anchor {
+-                    let anchor = self.anchor(job, comfy, &prep, &reference, &inputs)?;
+-                    if self.cancelled() {
+-                        return Ok(());
++                    let custom = prep.join("custom-anchor.png");
++                    let dest = dir.join("anchor.png");
++                    if custom.is_file() {
++                        let frame = image::open(custom)?.resize_to_fill(inputs.width, inputs.height, image::imageops::FilterType::Lanczos3);
++                        atomically(&dest, |part| Ok(frame.save(part)?))?;
++                    } else {
++                        anyhow::ensure!(dest.is_file(), "Missing custom first frame. Start a new render with a full-frame image.");
+                     }
+-                    wan::Inputs { anchor: anchor.map(|_| name("anchor.png")), ..inputs }
++                    wan::Inputs { anchor: Some(name("anchor.png")), ..inputs }
+                 } else {
+                     inputs
+                 };
+@@ -576,31 +580,6 @@ impl<B: Backend> Runner<'_, B> {
+         self.to(job, Step::Queued)
+     }
+ 
+-    /// The anchor first frame in the job's folder (`anchor.png`), made once. `None` when the edit failed or left the
+-    /// person as it was, and the render goes on without it; the job keeps why.
+-    fn anchor(&self, job: &mut Job, comfy: &B::Comfy, prep: &Path, reference: &Path, inputs: &wan::Inputs) -> Result<Option<PathBuf>> {
+-        let file = self.jobs.dir(&job.id).join("anchor.png");
+-        if file.is_file() {
+-            return Ok(Some(file));
+-        }
+-        job.detail = "putting the character into the first frame (Qwen-Image-Edit)".into();
+-        (self.changed)(job);
+-        let frame = self.backend.first_frame(&prep.join("normalized.mp4"), inputs.width, inputs.height)?;
+-        let mask = image::DynamicImage::ImageRgb8(self.backend.first_frame(&prep.join("mask.mp4"), inputs.width, inputs.height)?).to_luma8();
+-        let made = anchor::make(comfy, &frame, &mask, reference, &file, inputs, &|| self.cancelled());
+-        match made {
+-            Ok(()) => Ok(Some(file)),
+-            Err(_) if self.cancelled() => Ok(None),
+-            // ComfyUI gone: the render loop starts it again and asks anew.
+-            Err(e) if comfy.vram().is_err() => Err(e),
+-            Err(e) => {
+-                job.anchor_skipped = Some(format!("{e:#}"));
+-                self.save(job)?;
+-                Ok(None)
+-            }
+-        }
+-    }
+-
+     /// Refuses a render that RAM and page file together cannot hold; says so when it will page.
+     fn check_ram(&self, job: &mut Job, comfy: &B::Comfy) -> Result<()> {
+         let Some(guard) = comfy.guard() else { return Ok(()) };
+@@ -1041,6 +1020,29 @@ mod tests {
+         assert_eq!(parts.count(), 0);
+     }
+ 
++    #[test]
++    fn custom_anchor_and_manual_weights_on_eight_gb() {
++        for (quality, model) in [(Quality::Draft, "wan-animate-q4km"), (Quality::Final, "wan-animate-fp8")] {
++            let mut s = setup(false);
++            s.job.spec.settings.anchor = true;
++            s.job.spec.settings.quality = quality;
++            s.job.spec.settings.model = Some(model.into());
++            s.jobs.save(&s.job).unwrap();
++            let prep = s.jobs.prep_dir(&s.job);
++            image::RgbImage::new(160, 90).save(prep.join("custom-anchor.png")).unwrap();
++            assert!(run(&s));
++            let finished = ended(&s);
++            assert!(matches!(finished.end, Some(End::Done { .. })), "{finished:?}");
++            let dir = s.jobs.dir(&s.job.id);
++            let graph: Value = serde_json::from_slice(&std::fs::read(dir.join("graph.json")).unwrap()).unwrap();
++            assert_eq!(graph["1"]["inputs"]["unet_name"], crate::Variant::find(model).unwrap().file());
++            assert_eq!(graph["101"]["inputs"]["continue_motion"], serde_json::json!(["30", 0]));
++            assert_eq!(graph["106"]["class_type"], "ImageBatch");
++            assert_eq!(image::image_dimensions(dir.join("anchor.png")).unwrap(), wan::size(1920, 1080, 480));
++            assert_eq!(s.fake.0.borrow().queued, 1);
++        }
++    }
++
+     #[test]
+     fn an_id_that_is_not_a_job_reads_nothing_outside_the_folder() {
+         let dir = tempfile::tempdir().unwrap();
+diff --git a/crates/kawarimi-comfy/src/render.rs b/crates/kawarimi-comfy/src/render.rs
+index 6885e56..0797038 100644
+--- a/crates/kawarimi-comfy/src/render.rs
++++ b/crates/kawarimi-comfy/src/render.rs
+@@ -24,8 +24,7 @@ pub struct Settings {
+     pub steps: Option<u32>,
+     pub short_side: Option<u32>,
+     pub window: Option<u32>,
+-    /// Start from an anchor first frame: the character put into the clip's frame 0 by Qwen-Image-Edit
+-    /// ([`crate::anchor`]).
++    /// Use the prepared render's custom-anchor.png.
+     #[serde(default)]
+     pub anchor: bool,
+ }
+@@ -90,8 +89,6 @@ impl Settings {
+     }
+ }
+ 
+-/// The anchor's edit at ~1 MP on 8 GB with RAM to spare, 2 min measured; it took 26 when RAM ran out (docs/RENDER.md).
+-const ANCHOR_SECONDS: f64 = 3.0 * 60.0;
+ 
+ /// What a render will take, before it starts: its size, windows, time and memory.
+ #[derive(Debug, Clone, PartialEq, Serialize)]
+@@ -111,7 +108,7 @@ pub struct Estimate {
+ 
+ impl Settings {
+     /// Measured on an 8 GB card with 33-frame windows (docs/RENDER.md): 21 s per step, ~4 min of fixed costs, ~2 s
+-    /// per frame of pose and decoding, peak 6.8 GB, and 26 minutes for the anchor's edit. Bigger cards hold Wan on the
++    /// per frame of pose and decoding, peak 6.8 GB, measured on Draft. Bigger cards hold Wan on the
+     /// GPU; their rate is a guess.
+     pub fn estimate(&self, clip: &Clip, vram: u64) -> Result<Estimate> {
+         let model = self.variant(vram)?;
+@@ -121,8 +118,7 @@ impl Settings {
+         let per_step_frame = if vram >= wan::LARGE_CARD { 0.4 } else { 0.64 };
+         let sampling: f64 = windows.iter().map(|&w| w as f64 * per_step_frame * inputs.steps as f64).sum();
+         let pixels = (inputs.width * inputs.height) as f64 / (848.0 * 480.0);
+-        let anchor = if self.anchor { ANCHOR_SECONDS } else { 0.0 };
+-        let seconds = 240.0 + sampling * pixels + 2.0 * inputs.frames as f64 * pixels + anchor;
++        let seconds = 240.0 + sampling * pixels + 2.0 * inputs.frames as f64 * pixels;
+         let card = vram as f32 / (1u64 << 30) as f32;
+         let activations = 2.0 * inputs.window as f32 / wan::SHORT_WINDOW as f32 * pixels as f32;
+         let weights = model.asset.download_size() as f32 / (1u64 << 30) as f32;
+@@ -177,6 +173,6 @@ mod tests {
+         assert_eq!(full.windows, wan::windows(160, wan::SHORT_WINDOW));
+         assert!(full.seconds > e.seconds);
+         let anchored = Settings { anchor: true, ..draft }.estimate(&clip, 8 << 30).unwrap();
+-        assert_eq!(anchored.seconds, e.seconds + 3 * 60);
++        assert_eq!(anchored.seconds, e.seconds);
+     }
+ }
+diff --git a/crates/kawarimi-comfy/src/server.rs b/crates/kawarimi-comfy/src/server.rs
+index d9a602c..ab7d1a0 100644
+--- a/crates/kawarimi-comfy/src/server.rs
++++ b/crates/kawarimi-comfy/src/server.rs
+@@ -52,9 +52,7 @@ impl Extras {
+         ];
+         let wan = VARIANTS.iter().filter(|v| store.status(v.asset) == Status::Installed);
+         folders.extend(wan.map(|v| ("diffusion_models", dir(v.asset))));
+-        let mut extras = Self { folders, env: vec![("AUX_ANNOTATOR_CKPTS_PATH", dir(&manifest::DWPOSE))], args: vec![] };
+-        crate::anchor::extras(&mut extras, store);
+-        extras
++        Self { folders, env: vec![("AUX_ANNOTATOR_CKPTS_PATH", dir(&manifest::DWPOSE))], args: vec![] }
+     }
+ 
+     /// The render assets besides the Wan weights, which each render picks.
+diff --git a/src-tauri/resources/THIRD_PARTY_LICENSES.md b/src-tauri/resources/THIRD_PARTY_LICENSES.md
+index bec31e0..02c71dd 100644
+--- a/src-tauri/resources/THIRD_PARTY_LICENSES.md
++++ b/src-tauri/resources/THIRD_PARTY_LICENSES.md
+@@ -18930,3 +18930,53 @@ MIT OR Apache-2.0 · https://github.com/tauri-apps/plugins-workspace#readme
+ 
+ Same text as tauri-plugin-dialog 2.8.3.
+ 
++
++### image-webp-0.2.5
++
++MIT License
++
++Permission is hereby granted, free of charge, to any
++person obtaining a copy of this software and associated
++documentation files (the "Software"), to deal in the
++Software without restriction, including without
++limitation the rights to use, copy, modify, merge,
++publish, distribute, sublicense, and/or sell copies of
++the Software, and to permit persons to whom the Software
++is furnished to do so, subject to the following
++conditions:
++
++The above copyright notice and this permission notice
++shall be included in all copies or substantial portions
++of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
++ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
++TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
++PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
++SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
++CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
++OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
++IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++DEALINGS IN THE SOFTWARE.
++
++### quick-error-2.0.1
++
++Copyright (c) 2015 The quick-error Developers
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/src-tauri/src/clips.rs b/src-tauri/src/clips.rs
+index a7b67f1..a924776 100644
+--- a/src-tauri/src/clips.rs
++++ b/src-tauri/src/clips.rs
+@@ -404,20 +404,20 @@ impl Clips {
+     }
+ 
+     /// `held`: what the app's ComfyUI holds now; none when renders go to the person's own ComfyUI elsewhere.
+-    fn estimate(&self, id: &str, quality: Quality, anchor: bool, held: Option<u64>) -> Result<RenderEstimate> {
++    fn estimate(&self, id: &str, quality: Quality, model: Option<String>, held: Option<u64>) -> Result<RenderEstimate> {
+         let view = self.get(id)?;
+         let prep = view.prep_dir.context("prep the clip first")?;
+-        let settings = Settings { quality, seed: 0, prompt: String::new(), model: None, frames: None, steps: None, short_side: None, window: None, anchor };
++        let settings = Settings { quality, seed: 0, prompt: String::new(), model, frames: None, steps: None, short_side: None, window: None, anchor: false };
+         let estimate = settings.estimate(&RenderClip::read(&prep)?, vram())?;
+         let ram = match (held, ram::Memory::read()) {
+             (Some(held), Some(memory)) => Some(ram::fit(ram::need(settings.variant(vram())?), memory, held)),
+             _ => None,
+         };
+-        Ok(RenderEstimate { estimate, ram })
++        Ok(RenderEstimate { estimate, ram, card_mb: vram() >> 20 })
+     }
+ 
+     /// A render of `person` as their character: the prep as this render sees it, then a job.
+-    fn render(&self, id: &str, person: usize, quality: Quality, anchor: bool) -> Result<ClipView> {
++    fn render(&self, id: &str, person: usize, quality: Quality, model: Option<String>, anchor: Option<PathBuf>) -> Result<ClipView> {
+         let view = self.get(id)?;
+         anyhow::ensure!(view.running.is_none(), "wait for the prep to finish");
+         let prep = view.prep_dir.clone().context("prep the clip first")?;
+@@ -435,6 +435,9 @@ impl Clips {
+             .flatten()
+             .filter_map(|t| t.as_u64().map(|t| t as usize))
+             .collect();
++        let mut settings = self.settings(id, person, quality, anchor.is_some())?;
++        settings.model = model;
++        settings.variant(vram())?;
+         let renders = self.dir(id).join("renders");
+         std::fs::create_dir_all(&renders)?;
+         let folder = (1..)
+@@ -445,6 +448,11 @@ impl Clips {
+             })
+             .expect("a free name")?;
+         let made = (|| -> Result<()> {
++            if let Some(path) = anchor {
++                let clip = RenderClip::read(&prep)?;
++                let frame = kawarimi_comfy::anchor::custom_frame(&path, &clip)?;
++                frame.save(folder.join("custom-anchor.png"))?;
++            }
+             link_or_copy(&prep.join("normalized.mp4"), &folder.join("normalized.mp4"))?;
+             std::fs::copy(prep.join("manifest.json"), folder.join("manifest.json"))?;
+             kawarimi_prep::mask_of(&self.ffmpeg()?, &prep, &tracklets, &folder.join("mask.mp4"))
+@@ -453,7 +461,7 @@ impl Clips {
+             let _ = std::fs::remove_dir_all(&folder);
+             return Err(e);
+         }
+-        let spec = Spec { source: Source::Prepared { folder }, character: image, settings: self.settings(id, person, quality, anchor)? };
++        let spec = Spec { source: Source::Prepared { folder }, character: image, settings };
+         let job = self.renders.create(spec)?;
+         self.update(id, |clip| {
+             clip.renders.push(RenderRef { job: job.id.clone(), person });
+@@ -468,6 +476,7 @@ pub struct RenderEstimate {
+     #[serde(flatten)]
+     estimate: Estimate,
+     ram: Option<ram::Fit>,
++    card_mb: u64,
+ }
+ 
+ /// The first GPU's memory in bytes; 0 without one.
+@@ -757,16 +766,24 @@ pub fn clip_estimate(
+     state: State<'_, crate::AppState>,
+     id: String,
+     quality: Quality,
+-    anchor: bool,
++    model: Option<String>,
+ ) -> Result<RenderEstimate, String> {
+     let held = state.own_comfy.server().is_none().then(|| state.comfy.guard().map_or(0, |g| g.held()));
+-    text(clips.estimate(&id, quality, anchor, held))
++    text(clips.estimate(&id, quality, model, held))
+ }
+ 
+ #[tauri::command]
+-pub async fn clip_render(clips: Shared<'_>, id: String, person: usize, quality: Quality, anchor: bool) -> Result<ClipView, String> {
++pub async fn clip_render(clips: Shared<'_>, state: State<'_, crate::AppState>, id: String, person: usize, quality: Quality, model: Option<String>, anchor: Option<PathBuf>) -> Result<ClipView, String> {
++    if state.own_comfy.server().is_none() {
++        if let Some(id) = &model {
++            let variant = kawarimi_comfy::Variant::find(id).ok_or("Unknown Wan model")?;
++            if state.store.status(variant.asset) != Status::Installed {
++                return Err(format!("{} is not installed. Check Settings › Models.", variant.asset.title));
++            }
++        }
++    }
+     let clips = clips.inner().clone();
+-    blocking(move || clips.render(&id, person, quality, anchor)).await
++    blocking(move || clips.render(&id, person, quality, model, anchor)).await
+ }
+ 
+ #[tauri::command]
+@@ -775,6 +792,24 @@ pub fn render_progress(progress: State<'_, Arc<Progress>>, clips: Shared<'_>, jo
+     progress.of(&job)
+ }
+ 
++#[tauri::command]
++pub async fn clip_export_frame(clips: Shared<'_>, id: String) -> Result<(), String> {
++    use tauri_plugin_dialog::DialogExt;
++    let clips = clips.inner().clone();
++    blocking(move || {
++        let prep = clips.get(&id)?.prep_dir.context("Prep the clip first")?;
++        let clip = RenderClip::read(&prep)?;
++        let Some(file) = clips.app.dialog().file().add_filter("PNG", &["png"])
++            .set_file_name("first-frame.png").blocking_save_file() else { return Ok(()) };
++        let path = file.into_path()?;
++        anyhow::ensure!(path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")), "Choose a .png filename");
++        let frame = kawarimi_comfy::anchor::first_frame(&clips.ffmpeg()?, &prep.join("normalized.mp4"), clip.width, clip.height)?;
++        let mut out = std::fs::File::create_new(path).context("Choose a new, writable filename")?;
++        frame.write_to(&mut out, image::ImageFormat::Png)?;
++        Ok(())
++    }).await
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 1e94be0..bed9b45 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -368,8 +368,11 @@ pub fn run() {
+         .setup(|app| {
+             let data = app.path().app_data_dir()?;
+             let dir = |var, name| std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| data.join(name));
+-            let assets_dir = dir("KAWARIMI_ASSETS", "assets");
+-            let comfy = Comfy::new(Store::new(&assets_dir), dir("KAWARIMI_COMFY", "comfy"));
++            // Reuse the installed runtime, keeping experimental jobs and projects in a separate profile.
++            let shared = data.with_file_name("dev.kawarimi.app");
++            let runtime = |var, name| std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| shared.join(name));
++            let assets_dir = runtime("KAWARIMI_ASSETS", "assets");
++            let comfy = Comfy::new(Store::new(&assets_dir), runtime("KAWARIMI_COMFY", "comfy"));
+             let mut changes = comfy.subscribe();
+             let handle = app.handle().clone();
+             tauri::async_runtime::spawn(async move {
+@@ -398,12 +401,12 @@ pub fn run() {
+                     Ok(())
+                 }
+             })
+-            .with_lock(kawarimi_comfy::locks::GpuLock::path(&data));
++            .with_lock(kawarimi_comfy::locks::GpuLock::path(&shared));
+             let emitter = app.handle().clone();
+             let jobs_dir = dir("KAWARIMI_JOBS", "jobs");
+             let own_comfy = Arc::new(OwnComfy::load(data.join("own-comfy.json")));
+             // Create screen: render progress by windows reads ComfyUI's log from where each job reached it.
+-            let progress = Arc::new(clips::Progress::new(dir("KAWARIMI_COMFY", "comfy").join("logs").join("server.log")));
++            let progress = Arc::new(clips::Progress::new(runtime("KAWARIMI_COMFY", "comfy").join("logs").join("server.log")));
+             let observer = progress.clone();
+             let renders = Renders::start(
+                 Jobs::new(&jobs_dir),
+@@ -476,6 +479,7 @@ pub fn run() {
+             clips::clip_template,
+             clips::clip_estimate,
+             clips::clip_render,
++            clips::clip_export_frame,
+             clips::render_progress
+         ])
+         .build(tauri::generate_context!())
+diff --git a/src-tauri/src/own_comfy.rs b/src-tauri/src/own_comfy.rs
+index 02414db..1de579c 100644
+--- a/src-tauri/src/own_comfy.rs
++++ b/src-tauri/src/own_comfy.rs
+@@ -10,7 +10,7 @@ use kawarimi_comfy::Client;
+ use kawarimi_comfy::check::{self, Check};
+ use serde::{Deserialize, Serialize};
+ 
+-const KEYRING_SERVICE: &str = "dev.kawarimi.app";
++const KEYRING_SERVICE: &str = "dev.kawarimi.local";
+ const KEYRING_USER: &str = "own-comfy-token";
+ 
+ #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 7b46b66..184ab0f 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -1,8 +1,8 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+-  "productName": "Kawarimi",
++  "productName": "Kawarimi Local",
+   "version": "0.2.1",
+-  "identifier": "dev.kawarimi.app",
++  "identifier": "dev.kawarimi.local",
+   "build": {
+     "beforeDevCommand": "pnpm dev",
+     "devUrl": "http://localhost:5420",
+@@ -12,7 +12,7 @@
+   "app": {
+     "windows": [
+       {
+-        "title": "Kawarimi",
++        "title": "Kawarimi Local",
+         "width": 1360,
+         "height": 880,
+         "minWidth": 1080,
+diff --git a/src/lib/api.ts b/src/lib/api.ts
+index 9e25db8..813da4a 100644
+--- a/src/lib/api.ts
++++ b/src/lib/api.ts
+@@ -246,6 +246,7 @@ export type ClipView = {
+ export type SourceInfo = { path: string; duration: number; width: number; height: number; fps: number; hasAudio: boolean };
+ 
+ export type Estimate = {
++  card_mb: number;
+   width: number;
+   height: number;
+   frames: number;
+@@ -280,9 +281,10 @@ export const clipApi = {
+   changeCharacter: (id: string, person: number, change: CharacterChange) =>
+     invoke<ClipView>("clip_change_character", { id, person, change }),
+   template: (id: string, person: number) => invoke<string>("clip_template", { id, person }),
+-  estimate: (id: string, quality: Quality, anchor: boolean) => invoke<Estimate>("clip_estimate", { id, quality, anchor }),
+-  render: (id: string, person: number, quality: Quality, anchor: boolean) =>
+-    invoke<ClipView>("clip_render", { id, person, quality, anchor }),
++  exportFrame: (id: string) => invoke<void>("clip_export_frame", { id }),
++  estimate: (id: string, quality: Quality, model: string) => invoke<Estimate>("clip_estimate", { id, quality, model: model || null }),
++  render: (id: string, person: number, quality: Quality, model: string, anchor: string | null) =>
++    invoke<ClipView>("clip_render", { id, person, quality, model: model || null, anchor }),
+   cancelRender: (id: string) => invoke<void>("job_cancel", { id }),
+   renderProgress: (job: string) => invoke<RenderProgress | null>("render_progress", { job }),
+   onClip: (handler: (c: ClipView) => void): Promise<UnlistenFn> =>
+diff --git a/src/screens/create/ClipWorkspace.tsx b/src/screens/create/ClipWorkspace.tsx
+index 9f00e1e..1587fdb 100644
+--- a/src/screens/create/ClipWorkspace.tsx
++++ b/src/screens/create/ClipWorkspace.tsx
+@@ -30,7 +30,9 @@ export function ClipWorkspace({
+ }) {
+   const [version, setVersion] = useState<Version>(clip.prep ? "review" : "original");
+   const [quality, setQuality] = useState<Quality>("draft");
+-  const [anchor, setAnchor] = useState(false);
++  const [model, setModel] = useState("");
++  const [anchor, setAnchor] = useState<string | null>(null);
++  useEffect(() => setAnchor(null), [clip.id, clip.prep]);
+   const [chosen, setChosen] = useState<number | null>(null);
+   const [failure, setFailure] = useState<string | null>(null);
+   const people = renderable(clip);
+@@ -116,6 +118,8 @@ export function ClipWorkspace({
+                 clip={clip}
+                 person={person}
+                 quality={quality}
++                model={model}
++                onModel={setModel}
+                 anchor={anchor}
+                 onPerson={setChosen}
+                 onQuality={setQuality}
+@@ -125,7 +129,7 @@ export function ClipWorkspace({
+           </div>
+         }
+       />
+-      <RenderBar clip={clip} person={person} quality={quality} anchor={anchor} />
++      <RenderBar clip={clip} person={person} quality={quality} model={model} anchor={anchor} />
+     </div>
+   );
+ }
+diff --git a/src/screens/create/Render.tsx b/src/screens/create/Render.tsx
+index 5d58534..f248728 100644
+--- a/src/screens/create/Render.tsx
++++ b/src/screens/create/Render.tsx
+@@ -1,11 +1,8 @@
+ import { useEffect, useState } from "react";
++import { open } from "@tauri-apps/plugin-dialog";
+ import { CircleStop, Film, Sparkles } from "lucide-react";
+ import {
+-  api,
+   clipApi,
+-  formatBytes,
+-  type AssetInfo,
+-  type AssetProgress,
+   type ClipView,
+   type Estimate,
+   type Quality,
+@@ -13,7 +10,7 @@ import {
+   type RenderProgress,
+ } from "../../lib/api";
+ import { Button, Progress } from "../../components/ui";
+-import { Note, Segmented, Toggle } from "./Step";
++import { Note, Segmented, fileUrl } from "./Step";
+ 
+ const STEP_TITLE: Record<RenderJob["step"], string> = {
+   prep: "Preparing",
+@@ -48,25 +45,35 @@ export function RenderStep({
+   person,
+   quality,
+   anchor,
++  model,
+   onPerson,
+   onQuality,
++  onModel,
+   onAnchor,
+ }: {
+   clip: ClipView;
+   person: number | null;
+   quality: Quality;
+-  anchor: boolean;
++  anchor: string | null;
++  model: string;
+   onPerson: (p: number) => void;
+   onQuality: (q: Quality) => void;
+-  onAnchor: (on: boolean) => void;
++  onModel: (model: string) => void;
++  onAnchor: (path: string | null) => void;
+ }) {
+   const [estimate, setEstimate] = useState<Estimate | null>(null);
+   useEffect(() => {
++    setEstimate(null);
+     if (!clip.manifest) return;
+-    clipApi.estimate(clip.id, quality, anchor).then(setEstimate, () => setEstimate(null));
+-  }, [clip.id, clip.prep, quality, anchor]);
++    let active = true;
++    clipApi.estimate(clip.id, quality, model).then((value) => {
++      if (active) setEstimate(value);
++    }, () => {});
++    return () => { active = false; };
++  }, [clip.id, clip.prep, quality, model]);
++  const recommended = model === "wan-animate-fp8" ? 16 : model === "wan-animate-q4km" ? 12 : 8;
+   const people = renderable(clip);
+-  const why = blocker(clip, person);
++  const why = blocker(clip, person) ?? (anchor === "" ? "Choose a custom first frame or disable Anchor." : null);
+ 
+   return (
+     <div className="flex flex-col gap-3">
+@@ -86,6 +93,16 @@ export function RenderStep({
+           ? "The first seconds at 480p, to check the motion and the likeness. The final keeps its seed."
+           : "The whole clip. Wan 2.2 Animate replaces the person and keeps the light, the background and the sound."}
+       </Note>
++      <div className="text-body font-semibold">Wan Animate</div>
++      <Segmented value={model} onChange={onModel} options={[
++        { value: "", label: "Auto" },
++        { value: "wan-animate-q3km", label: "Q3_K_M" },
++        { value: "wan-animate-q4km", label: "Q4_K_M" },
++        { value: "wan-animate-fp8", label: "FP8" },
++      ]} />
++      {model && estimate && Math.round(estimate.card_mb / 1024) < recommended && (
++        <Note tone="warn">{recommended} GB VRAM recommended. Offloading may slow the render or run out of memory. You can still generate.</Note>
++      )}
+       {estimate && (
+         <div className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-field border border-stroke bg-well p-3 text-note">
+           <span className="text-faint">Size</span>
+@@ -105,8 +122,7 @@ export function RenderStep({
+         </div>
+       )}
+       {estimate?.ram?.message && <Note tone={estimate.ram.verdict === "short" ? "bad" : "warn"}>{estimate.ram.message}</Note>}
+-      {/* Only for the ComfyUI Kawarimi runs, which is given the edit model's folder. */}
+-      {estimate?.ram && <AnchorOption on={anchor} onChange={onAnchor} />}
++      <AnchorOption clip={clip} path={anchor} onChange={onAnchor} />
+       <Note tone={why ? "warn" : "faint"}>
+         {why ?? "Runs on this GPU through ComfyUI; prep waits while it does. It shows in Jobs, the result here and in Library."}
+       </Note>
+@@ -114,63 +130,46 @@ export function RenderStep({
+   );
+ }
+ 
+-/** The anchor first frame: Qwen-Image-Edit draws the character into the first frame before Wan starts, off unless
+- * asked for. Its model is a large download of its own, fetched here the first time. */
+-function AnchorOption({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+-  const [asset, setAsset] = useState<AssetInfo | null>(null);
+-  const [progress, setProgress] = useState<AssetProgress | null>(null);
+-  const [failure, setFailure] = useState<string | null>(null);
+-  const load = () => api.assets().then((all) => setAsset(all.find((a) => a.id === "qwen-edit") ?? null));
+-  useEffect(() => {
+-    load();
+-    const bytes = api.onAssetProgress((p) => p.id === "qwen-edit" && setProgress(p));
+-    return () => {
+-      bytes.then((f) => f());
+-    };
+-  }, []);
+-  const installed = asset?.status === "installed";
+-  // A toggle left on from before the model went away does not ask for a render it cannot do.
+-  useEffect(() => {
+-    if (asset && on && !installed) onChange(false);
+-  }, [asset, on, installed]);
+-  if (!asset) return null;
+-
+-  const download = async () => {
+-    setFailure(null);
++function AnchorOption({ clip, path, onChange }: {
++  clip: ClipView;
++  path: string | null;
++  onChange: (path: string | null) => void;
++}) {
++  const [message, setMessage] = useState("");
++  const video = clip.manifest?.video;
++  async function pick() {
++    setMessage("");
+     try {
+-      await api.install(asset.id);
+-    } catch (e) {
+-      setFailure(String(e));
+-    } finally {
+-      setProgress(null);
+-      load();
+-    }
+-  };
+-
++      const file = await open({ multiple: false, filters: [{ name: "First frame", extensions: ["png", "jpg", "jpeg", "webp"] }] });
++      if (!file) return;
++      const image = new Image();
++      image.src = fileUrl(file);
++      await image.decode();
++      const { naturalWidth: w, naturalHeight: h } = image;
++      if (!video || Math.min(w, h) < 16 || Math.abs(w * video.height / (h * video.width) - 1) > 0.02) {
++        setMessage(`Image ${w}×${h} must match the full clip aspect ratio (±2%).`);
++        return;
++      }
++      onChange(file);
++    } catch (e) { setMessage(String(e)); }
++  }
+   return (
+-    <div className="flex flex-col gap-2 rounded-field border border-stroke bg-well p-3">
+-      <div className="flex items-center gap-3">
+-        <div className="min-w-0 flex-1">
+-          <div className="text-body font-semibold">Anchor the first frame</div>
+-          <Note>
+-            Qwen-Image-Edit puts the character into the first frame before Wan starts, so the face and clothes can hold
+-            closer to the picture. Experimental: on some clips the edit keeps the original person and the render
+-            follows them. Adds a few minutes, far more when RAM runs short.
+-          </Note>
+-        </div>
+-        {installed ? (
+-          <Toggle on={on} onChange={onChange} label="Anchor the first frame" />
+-        ) : (
+-          <Button className="shrink-0" disabled={!!progress} onClick={download}>
+-            Download {formatBytes(asset.size)}
+-          </Button>
+-        )}
++    <div className="flex flex-col gap-2 rounded-field border border-stroke p-3">
++      <div className="text-body font-semibold">Anchor first frame</div>
++      <Segmented value={path === null ? "off" : "custom"} options={[
++        { value: "off", label: "Disabled" },
++        { value: "custom", label: "Use custom image" },
++      ]} onChange={(v) => { setMessage(""); onChange(v === "off" ? null : ""); }} />
++      {video && <Note tone="faint">Full frame · {video.width}×{video.height} · PNG, JPG or WebP</Note>}
++      {path && <img className="max-h-40 w-full rounded-field object-contain" src={fileUrl(path)} alt="Custom first frame" />}
++      <div className="flex flex-wrap gap-2">
++        {path !== null && <Button onClick={pick}>{path ? "Replace image" : "Choose image"}</Button>}
++        <Button disabled={!video} onClick={() => {
++          setMessage("");
++          clipApi.exportFrame(clip.id).catch((e) => setMessage(String(e)));
++        }}>Export first frame (PNG)</Button>
+       </div>
+-      {progress && <Progress value={progress.total ? progress.done / progress.total : 0} />}
+-      {!installed && !progress && (
+-        <Note tone="faint">Needs its own model, {formatBytes(asset.size)} on disk, downloaded once.</Note>
+-      )}
+-      {failure && <Note tone="bad">{failure}</Note>}
++      {message && <Note tone="bad">{message}</Note>}
+     </div>
+   );
+ }
+@@ -243,21 +242,23 @@ export function RenderBar({
+   person,
+   quality,
+   anchor,
++  model,
+ }: {
+   clip: ClipView;
+   person: number | null;
+   quality: Quality;
+-  anchor: boolean;
++  anchor: string | null;
++  model: string;
+ }) {
+   const [failure, setFailure] = useState<string | null>(null);
+   const [sending, setSending] = useState(false);
+-  const why = blocker(clip, person);
++  const why = blocker(clip, person) ?? (anchor === "" ? "Choose a custom first frame or disable Anchor." : null);
+   const go = async () => {
+     if (person === null) return;
+     setSending(true);
+     setFailure(null);
+     try {
+-      await clipApi.render(clip.id, person, quality, anchor);
++      await clipApi.render(clip.id, person, quality, model, anchor);
+     } catch (e) {
+       setFailure(String(e));
+     } finally {
